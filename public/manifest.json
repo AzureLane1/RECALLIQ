@@ -1,0 +1,37 @@
+{
+  "name": "RecallIQ — Smart Study Studio",
+  "short_name": "RecallIQ",
+  "description": "Upload your study files to analyze topics and generate quizzes, flashcards, matching games, and diagnostic analytics.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121420",
+  "theme_color": "#4f46e5",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Upload Study File",
+      "short_name": "Upload",
+      "url": "./?route=upload"
+    },
+    {
+      "name": "View Analytics",
+      "short_name": "Analytics",
+      "url": "./?route=analytics"
+    }
+  ]
+}
