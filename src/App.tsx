@@ -35,6 +35,7 @@ import {
 } from './lib/storage';
 import { api, getStoredToken, setStoredToken } from './lib/api';
 import { buildSampleMaterials } from './lib/sampleMaterials';
+import { analyzeStudyMaterial } from './lib/analyzer';
 import {
   generateActivitySet,
   generateMissedItemsFlashcards,
@@ -371,6 +372,40 @@ export default function App() {
     }
     notify('Study material deleted.', 'info');
   };
+
+  const handleReanalyzeMaterial = useCallback(
+    (materialId: string) => {
+      const target = db.materials.find((m) => m.id === materialId);
+      if (!target || !target.rawText) return;
+      const reanalyzed = analyzeStudyMaterial({
+        id: target.id,
+        title: target.title,
+        fileName: target.fileName,
+        fileType: target.fileType,
+        fileSizeBytes: target.fileSizeBytes,
+        pageOrSlideCount: target.pageOrSlideCount,
+        text: target.rawText,
+        isSample: target.isSample,
+      });
+      const updated: StudyMaterial = {
+        ...reanalyzed,
+        createdAt: target.createdAt,
+        reviewedTopicIds: [],
+      };
+      setDb((prev) => ({
+        ...prev,
+        materials: prev.materials.map((m) => (m.id === materialId ? updated : m)),
+      }));
+      if (currentUser && backendOnline) {
+        api.saveMaterial(updated).catch(() => {});
+      }
+      notify(
+        `Re-analyzed "${updated.title}" into ${updated.topics.length} clean ${updated.topics.some((t) => /^chapter\s+\d+/i.test(t.title)) ? 'chapters' : 'topics'}!`,
+        'ok'
+      );
+    },
+    [db.materials, currentUser, backendOnline, notify]
+  );
 
   const handleRenameTopic = (materialId: string, topicId: string, newTitle: string) => {
     setDb((prev) => {
@@ -817,6 +852,7 @@ export default function App() {
               attempts={db.attempts}
               onBack={() => navigate('library')}
               onRenameTopic={(tid, newTitle) => handleRenameTopic(activeMaterial.id, tid, newTitle)}
+              onReanalyze={() => handleReanalyzeMaterial(activeMaterial.id)}
               onQuickCreateActivity={(type, topicIds) =>
                 handleQuickCreateActivity(activeMaterial, type, topicIds)
               }

@@ -14,6 +14,7 @@ import {
   Layers,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Target,
@@ -786,6 +787,7 @@ export function MaterialDetailView({
   attempts,
   onBack,
   onRenameTopic,
+  onReanalyze,
   onQuickCreateActivity,
   onOpenCreateModal,
   onPlayActivity,
@@ -796,6 +798,7 @@ export function MaterialDetailView({
   attempts: ActivityAttempt[];
   onBack: () => void;
   onRenameTopic: (topicId: string, newTitle: string) => void;
+  onReanalyze: () => void;
   onQuickCreateActivity: (type: ActivityType, topicIds?: string[]) => void;
   onOpenCreateModal: (type: ActivityType, topicIds?: string[]) => void;
   onPlayActivity: (act: ActivitySet) => void;
@@ -823,6 +826,24 @@ export function MaterialDetailView({
     'var(--topic-5)',
   ];
 
+  // Detect old/fragmented scans (e.g. duplicate PDF running headers or >25 split fragments)
+  const looksFragmented = useMemo(() => {
+    if (material.topics.length > 25) return true;
+    const seen = new Set<string>();
+    for (const t of material.topics) {
+      const k = t.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (seen.has(k)) return true;
+      seen.add(k);
+    }
+    return false;
+  }, [material.topics]);
+
+  const totalSectionWords = Math.max(
+    1,
+    material.topics.reduce((sum, t) => sum + Math.max(1, t.wordCount), 0)
+  );
+  const isChapterBased = material.topics.some((t) => /^chapter\s+\d+/i.test(t.title));
+
   return (
     <div className="stack-lg">
       {/* Header */}
@@ -833,6 +854,10 @@ export function MaterialDetailView({
             Library
           </button>
           <div className="row-wrap">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onReanalyze}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Re-analyze Topics
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAnalyticsForMaterial}>
               <BarChart3 size={15} aria-hidden="true" />
               Material Analytics
@@ -840,13 +865,25 @@ export function MaterialDetailView({
           </div>
         </div>
 
+        {looksFragmented ? (
+          <div className="feedback-box feedback-info" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <span className="text-sm">
+              <strong>Older scan detected:</strong> This file has {material.topics.length} fragmented or duplicate topics. Click Re-analyze to consolidate it cleanly into true chapters.
+            </span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onReanalyze}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Fix Composition
+            </button>
+          </div>
+        ) : null}
+
         <div className="stack-sm">
           <div className="row-wrap">
             <span className="badge badge-neutral" style={{ textTransform: 'uppercase' }}>
               {material.fileType}
             </span>
             <span className="text-xs text-muted">
-              {material.topics.length} topics detected • {material.wordCount.toLocaleString()} words •{' '}
+              {material.topics.length} {isChapterBased ? 'chapters' : 'topics'} detected • {material.wordCount.toLocaleString()} words •{' '}
               {material.topics.reduce((s, t) => s + t.definitions.length, 0)} key definitions
             </span>
           </div>
@@ -854,48 +891,102 @@ export function MaterialDetailView({
           <p className="text-secondary" style={{ maxWidth: '72ch' }}>{material.summary}</p>
         </div>
 
-        {/* Topic Coverage Stacked Bar */}
-        <div className="stack-sm">
-          <span className="text-xs fw-700 text-muted" style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Document Topic Composition
-          </span>
+        {/* Exact Proportional Topic Composition */}
+        <div className="stack" style={{ gap: '0.75rem' }}>
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+            <span className="text-xs fw-700 text-muted" style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Document Topic Composition ({material.topics.length} {isChapterBased ? 'Chapters' : 'Topics'} • 100%)
+            </span>
+            <span className="text-xs text-muted tabular">
+              {totalSectionWords.toLocaleString()} analyzed words
+            </span>
+          </div>
+
           <div
             style={{
               display: 'flex',
               inlineSize: '100%',
-              blockSize: '0.9rem',
+              blockSize: '1.05rem',
               borderRadius: 'var(--radius-pill)',
               overflow: 'clip',
               gap: '2px',
+              background: 'var(--bg-surface-2)',
             }}
             role="img"
-            aria-label="Topic composition distribution across the uploaded file"
+            aria-label="Proportional topic composition bar across the uploaded file"
           >
             {material.topics.map((t) => (
               <div
                 key={t.id}
-                title={`${t.title}: ${t.weightPct}%`}
+                title={`${t.title} — ${t.weightPct}% (${t.wordCount.toLocaleString()} words)`}
                 style={{
-                  inlineSize: `${t.weightPct}%`,
+                  flexGrow: Math.max(1, t.wordCount),
+                  flexBasis: 0,
                   background: topicColors[t.colorIndex % topicColors.length],
                 }}
               />
             ))}
           </div>
-          <div className="chip-row">
-            {material.topics.map((t) => (
-              <span key={t.id} className="row text-xs text-secondary" style={{ gap: '0.3rem' }}>
-                <span
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+              gap: '0.55rem',
+            }}
+          >
+            {material.topics.map((t) => {
+              const color = topicColors[t.colorIndex % topicColors.length];
+              return (
+                <div
+                  key={t.id}
                   style={{
-                    inlineSize: '0.6rem',
-                    blockSize: '0.6rem',
-                    borderRadius: '50%',
-                    background: topicColors[t.colorIndex % topicColors.length],
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.35rem',
+                    padding: '0.65rem 0.8rem',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-subtle)',
                   }}
-                />
-                {t.title} ({t.weightPct}%)
-              </span>
-            ))}
+                >
+                  <div className="row-between" style={{ gap: '0.5rem' }}>
+                    <div className="row flex-1" style={{ gap: '0.45rem', minInlineSize: 0 }}>
+                      <span
+                        style={{
+                          inlineSize: '0.65rem',
+                          blockSize: '0.65rem',
+                          borderRadius: '50%',
+                          background: color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span className="fw-600 text-xs truncate" title={t.title}>
+                        {t.title}
+                      </span>
+                    </div>
+                    <span className="fw-700 text-xs tabular" style={{ flexShrink: 0 }}>
+                      {t.weightPct}%
+                    </span>
+                  </div>
+                  <div className="progress-track" style={{ blockSize: '0.32rem' }}>
+                    <div
+                      className="progress-fill"
+                      style={{
+                        inlineSize: `${Math.max(3, (t.wordCount / totalSectionWords) * 100)}%`,
+                        background: color,
+                      }}
+                    />
+                  </div>
+                  <div className="row-between text-xs text-muted">
+                    <span className="tabular">{t.wordCount.toLocaleString()} words • {t.readingMinutes}m</span>
+                    <span className="truncate" style={{ maxInlineSize: '9rem' }}>
+                      {t.keywords[0] ?? ''}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
