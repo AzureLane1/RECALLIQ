@@ -5,6 +5,7 @@ import type {
   KeyFact,
   StudyMaterial,
 } from '../types';
+import { detectAcademicLevel } from './levelDetector';
 
 const STOP_WORDS = new Set([
   'the', 'be', 'to', 'of', 'and', 'a', 'in', 'that', 'have', 'i', 'it', 'for', 'not', 'on', 'with',
@@ -754,7 +755,7 @@ function estimateDifficulty(text: string): Difficulty {
   return 'foundational';
 }
 
-const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false)\b/i;
+const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false|details|detail|description|overview|summary|result|results|output|input)\b/i;
 
 const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to)\b/i;
 
@@ -839,8 +840,9 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
     }
   }
 
+  // Pattern 2: Inline prose definitions & cause-effect / clinical pairs
   if (defs.length < 18) {
-    const sample = content.length > 28000 ? content.slice(0, 28000) : content;
+    const sample = content.length > 32000 ? content.slice(0, 32000) : content;
     const sentences = splitSentences(sample);
     const patterns: RegExp[] = [
       /^([A-Z][A-Za-z0-9\s()/-]{1,42}?)\s+(?:is|are|refers to|means|represents|describes|is defined as|can be defined as)\s+(?:the\s+|a\s+|an\s+)?(.{18,220})\.?$/i,
@@ -849,6 +851,7 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
 
     for (const sentence of sentences) {
       if (defs.length >= 18) break;
+      let matched = false;
       for (const pat of patterns) {
         const m = sentence.match(pat);
         if (m) {
@@ -860,9 +863,38 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
           } else {
             addDef(term, defBody, sentence);
           }
+          matched = true;
           break;
         }
       }
+      if (matched) continue;
+
+      // Pattern 3: Clinical / scientific cause-effect & association pairs
+      // e.g. "Loud S1 due to increased contractility and flow in AV valves."
+      //      "S2 splitting secondary to P2 > A2 due to RBBB."
+      const relMatch = sentence.match(
+        /^([A-Z][A-Za-z0-9\s()/-]{1,40}?)\s+(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\s+(.{10,200})\.?$/i
+      );
+      if (relMatch) {
+        const term = relMatch[1].trim();
+        const relation = relMatch[2].toLowerCase();
+        const body = relMatch[3].trim().replace(/\.$/, '');
+        addDef(term, `${relation} ${body}`, sentence);
+      }
+    }
+  }
+
+  // Also extract embedded clinical/table clauses separated by ". " (e.g. "S1 ... Loud S1 due to ...")
+  if (defs.length < 18) {
+    const relInline = content.slice(0, 32000).matchAll(
+      /\b([A-Z][A-Za-z0-9()/-]+(?:\s+[A-Za-z0-9()/-]+){0,3})\s+(due to|secondary to|caused by|results in|leads to|characterized by|associated with)\s+([^.;\n]{10,160})/g
+    );
+    for (const m of relInline) {
+      if (defs.length >= 18) break;
+      const term = m[1].trim();
+      const relation = m[2].toLowerCase();
+      const body = m[3].trim().replace(/\.$/, '');
+      addDef(term, `${relation} ${body}`, m[0]);
     }
   }
 
@@ -994,6 +1026,12 @@ export function analyzeStudyMaterial(input: {
   const topTopics = [...topics].sort((a, b) => b.weightPct - a.weightPct);
   const summaryParts = topTopics.slice(0, 3).map((t) => `${t.title} (${t.weightPct}%)`);
 
+  const academicLevel = detectAcademicLevel({
+    title: input.title,
+    rawText: input.text,
+    topics,
+  });
+
   return {
     id: input.id ?? uid('mat'),
     title: input.title,
@@ -1004,6 +1042,7 @@ export function analyzeStudyMaterial(input: {
     rawText: input.text,
     wordCount: totalSectionWords > 0 ? totalWords : 1,
     estimatedReadMinutes: Math.max(1, Math.ceil(totalWords / 200)),
+    academicLevel,
     topics,
     figures: input.figures ?? [],
     summary:

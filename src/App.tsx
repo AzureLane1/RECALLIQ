@@ -576,7 +576,8 @@ export default function App() {
           payload.material,
           payload.topicIds,
           payload.itemCount,
-          db.settings
+          db.settings,
+          payload.academicLevel
         );
         if (!created) notify('AI endpoint unavailable — created locally instead.', 'info');
       }
@@ -587,6 +588,7 @@ export default function App() {
           topicIds: payload.topicIds,
           itemCount: payload.itemCount,
           difficultyFilter: payload.difficultyFilter,
+          academicLevel: payload.academicLevel,
           timerMinutes: payload.timerMinutes,
           title: payload.title,
           origin: 'manual',

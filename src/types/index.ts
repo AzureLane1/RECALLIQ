@@ -9,6 +9,13 @@ export type ActivityType =
 
 export type Difficulty = 'foundational' | 'core' | 'challenge';
 
+export type AcademicLevel =
+  | 'elementary'
+  | 'high_school'
+  | 'college'
+  | 'medical_school'
+  | 'graduate';
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface DefinitionPair {
@@ -92,6 +99,7 @@ export interface StudyMaterial {
   rawText: string;
   wordCount: number;
   estimatedReadMinutes: number;
+  academicLevel?: AcademicLevel;
   topics: DetectedTopic[];
   figures?: ExtractedFigure[];
   notes?: StudyNoteDocument;

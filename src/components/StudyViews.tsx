@@ -31,6 +31,7 @@ import type {
 import { ACTIVITY_META } from '../lib/activityGenerator';
 import { getSupportedAcceptString, parseUploadedFile } from '../lib/fileParser';
 import { analyzeStudyMaterial } from '../lib/analyzer';
+import { ACADEMIC_LEVEL_META, detectAcademicLevel } from '../lib/levelDetector';
 import { computeAnalytics, formatDuration } from '../lib/analytics';
 import { AccuracyRing, TopicAccuracyBar } from './Charts';
 import { ActivityBadge, ActivityIcon, WeaknessBadge } from './Icons';
@@ -893,9 +894,12 @@ export function MaterialDetailView({
             <span className="badge badge-neutral" style={{ textTransform: 'uppercase' }}>
               {material.fileType}
             </span>
+            <span className="badge badge-accent">
+              {ACADEMIC_LEVEL_META[material.academicLevel ?? detectAcademicLevel(material)].label}
+            </span>
             <span className="text-xs text-muted">
               {material.topics.length} {isChapterBased ? 'chapters' : 'topics'} detected • {material.wordCount.toLocaleString()} words •{' '}
-              {material.topics.reduce((s, t) => s + t.definitions.length, 0)} key definitions
+              {material.topics.reduce((s, t) => s + t.definitions.length, 0)} key concepts
             </span>
           </div>
           <h1 className="page-title">{material.title}</h1>

@@ -1,4 +1,5 @@
 import type {
+  AcademicLevel,
   ActivityItem,
   ActivitySet,
   ActivityType,
@@ -15,6 +16,7 @@ import type {
   StudyMaterial,
   TrueFalseItem,
 } from '../types';
+import { ACADEMIC_LEVEL_META, detectAcademicLevel } from './levelDetector';
 
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
@@ -293,11 +295,108 @@ function scenarioLead(domain: AcademicDomain, subjectLabel: string): string {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function formatQuizStem(
+  level: AcademicLevel,
+  style: number,
+  domain: AcademicDomain,
+  term: string,
+  body: string,
+  subj: string,
+  siblingTerm?: string
+): { prompt: string; askMode: 'term' | 'definition' } {
+  const isCauseRel = /^(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\b/i.test(body);
+
+  if (level === 'elementary') {
+    if (style === 0) return { prompt: `Which answer matches this meaning: ${body}?`, askMode: 'term' };
+    if (style === 1) return { prompt: `What does ${term} mean?`, askMode: 'definition' };
+    if (style === 2) return { prompt: `Which word or idea describes ${body}?`, askMode: 'term' };
+    return { prompt: `Which choice best tells about ${term}?`, askMode: 'definition' };
+  }
+
+  if (level === 'high_school') {
+    if (style === 0) return { prompt: `Which term best fits the following description: ${body}?`, askMode: 'term' };
+    if (style === 1) return { prompt: `What is the main job or meaning of ${term}?`, askMode: 'definition' };
+    if (style === 2) return { prompt: `In ${subj}, which concept explains ${body}?`, askMode: 'term' };
+    return {
+      prompt: siblingTerm
+        ? `How is ${term} different from ${siblingTerm}?`
+        : `Which statement best describes ${term}?`,
+      askMode: 'definition',
+    };
+  }
+
+  if (level === 'medical_school') {
+    if (style === 0) {
+      return {
+        prompt: isCauseRel
+          ? `A patient presents with a finding ${body}. Which clinical finding or condition is most consistent with this mechanism?`
+          : `Which clinical concept or structure corresponds to ${body}?`,
+        askMode: 'term',
+      };
+    }
+    if (style === 1) {
+      return {
+        prompt: `Which pathophysiologic mechanism or classic finding is most closely associated with ${term}?`,
+        askMode: 'definition',
+      };
+    }
+    if (style === 2) {
+      return {
+        prompt: `During a physical examination or diagnostic workup, a clinician notes findings ${isCauseRel ? body : `consistent with ${body}`}. What is the most likely identification?`,
+        askMode: 'term',
+      };
+    }
+    return {
+      prompt: siblingTerm
+        ? `When building a differential between ${term} and ${siblingTerm}, which feature specifically characterizes ${term}?`
+        : `On board-style evaluation, which statement most accurately characterizes ${term}?`,
+      askMode: 'definition',
+    };
+  }
+
+  if (level === 'graduate') {
+    if (style === 0) return { prompt: `Which concept or mechanism directly accounts for ${body}?`, askMode: 'term' };
+    if (style === 1) return { prompt: `Which explanation most precisely captures the role and constraints of ${term}?`, askMode: 'definition' };
+    if (style === 2) {
+      const lead = scenarioLead(domain, subj);
+      return { prompt: `${lead} ${body}. Which principle or component governs this behavior?`, askMode: 'term' };
+    }
+    return {
+      prompt: siblingTerm
+        ? `Compared with ${siblingTerm}, which property uniquely distinguishes ${term}?`
+        : `Which statement reflects the most rigorous characterization of ${term}?`,
+      askMode: 'definition',
+    };
+  }
+
+  // Default: College Introductory (100–200)
+  if (style === 0) return { prompt: `Which concept is accurately described by ${body}?`, askMode: 'term' };
+  if (style === 1) {
+    const stems = [
+      `What is the primary role or characteristic of ${term}?`,
+      `Which statement accurately describes ${term}?`,
+      `How is ${term} best characterized?`,
+    ];
+    return { prompt: stems[Math.floor(Math.random() * stems.length)], askMode: 'definition' };
+  }
+  if (style === 2) {
+    const lead = scenarioLead(domain, subj);
+    return { prompt: `${lead} ${body}. Which concept applies here?`, askMode: 'term' };
+  }
+  return {
+    prompt: siblingTerm
+      ? `Compared with ${siblingTerm}, which description specifically applies to ${term}?`
+      : `Which description most precisely identifies ${term} within ${subj}?`,
+    askMode: 'definition',
+  };
+}
+
 function buildQuizItems(
   topics: DetectedTopic[],
   allMaterialTopics: DetectedTopic[],
   difficultyFilter: Difficulty | 'all',
-  limit: number
+  limit: number,
+  level: AcademicLevel
 ): QuizQuestion[] {
   const pool = getAllDefs(topics);
   const distractorPool = getAllDefs(allMaterialTopics);
@@ -313,146 +412,117 @@ function buildQuizItems(
 
     const subj = cleanChapterLabel(topic.title);
     const body = lowerFirst(cleanDefinitionBody(def.definition));
-    const style = i % 4; // Rotate Bloom's levels: Remember / Understand / Apply / Analyze
+    const sibling = distractorPool.find(
+      (p) =>
+        p.def.id !== def.id &&
+        p.topic.id === topic.id &&
+        p.def.term.toLowerCase() !== def.term.toLowerCase()
+    );
+    const style = i % 4;
+    const { prompt, askMode } = formatQuizStem(
+      level,
+      style,
+      domain,
+      def.term,
+      body,
+      subj,
+      sibling?.def.term
+    );
 
-    if (style === 0) {
-      // Style A: Concept Identification (natural wording)
-      const distractors = pickSmartDistractors(def, distractorPool, 'term', fallbackTerms);
-      if (distractors.length < 3) continue;
-      const options = shuffle([def.term, ...distractors]);
-      items.push({
-        id: uid('q'),
-        kind: 'quiz',
-        topicId: topic.id,
-        topicTitle: topic.title,
-        difficulty: def.difficulty,
-        prompt: `Which term correctly describes ${body}?`,
-        options,
-        correctIndex: options.indexOf(def.term),
-        explanation: `${def.term} refers to ${body}.`,
-        hint: `Consider the core concepts of ${subj}.`,
-        sourceTerm: def.term,
-      });
-    } else if (style === 1) {
-      // Style B: Understanding / Function
-      const distractors = pickSmartDistractors(def, distractorPool, 'definition', fallbackTerms);
-      if (distractors.length < 3) continue;
-      const options = shuffle([def.definition, ...distractors]);
-      const stems = [
-        `What is the primary role or characteristic of ${def.term}?`,
-        `Which statement accurately describes ${def.term}?`,
-        `How is ${def.term} best characterized?`,
-      ];
-      items.push({
-        id: uid('q'),
-        kind: 'quiz',
-        topicId: topic.id,
-        topicTitle: topic.title,
-        difficulty: def.difficulty,
-        prompt: stems[i % stems.length],
-        options,
-        correctIndex: options.indexOf(def.definition),
-        explanation: `${def.term}: ${def.definition}`,
-        hint: `Think about what distinguishes ${def.term} from closely related terms in ${subj}.`,
-        sourceTerm: def.term,
-      });
-    } else if (style === 2) {
-      // Style C: Applied / Scenario-Based (Bloom's Apply)
-      const distractors = pickSmartDistractors(def, distractorPool, 'term', fallbackTerms);
-      if (distractors.length < 3) continue;
-      const options = shuffle([def.term, ...distractors]);
-      const lead = scenarioLead(domain, subj);
-      items.push({
-        id: uid('q'),
-        kind: 'quiz',
-        topicId: topic.id,
-        topicTitle: topic.title,
-        difficulty: def.difficulty === 'foundational' ? 'core' : def.difficulty,
-        prompt: `${lead} ${body}. Which concept applies here?`,
-        options,
-        correctIndex: options.indexOf(def.term),
-        explanation: `That scenario directly illustrates ${def.term} — ${body}.`,
-        hint: `Match the behavior described to its technical term.`,
-        sourceTerm: def.term,
-      });
-    } else {
-      // Style D: Comparative Distinction (Bloom's Analyze)
-      const sibling = distractorPool.find(
-        (p) =>
-          p.def.id !== def.id &&
-          p.topic.id === topic.id &&
-          p.def.term.toLowerCase() !== def.term.toLowerCase()
-      );
-      const distractors = pickSmartDistractors(def, distractorPool, 'definition', fallbackTerms);
-      if (distractors.length < 3) continue;
-      const options = shuffle([def.definition, ...distractors]);
-      const prompt = sibling
-        ? `Compared with ${sibling.def.term}, which description specifically applies to ${def.term}?`
-        : `Which description most precisely identifies ${def.term} rather than related concepts in ${subj}?`;
-      items.push({
-        id: uid('q'),
-        kind: 'quiz',
-        topicId: topic.id,
-        topicTitle: topic.title,
-        difficulty: 'challenge',
-        prompt,
-        options,
-        correctIndex: options.indexOf(def.definition),
-        explanation: sibling
-          ? `${def.term} is characterized by: ${def.definition} By contrast, ${sibling.def.term}: ${sibling.def.definition}`
-          : `${def.term}: ${def.definition}`,
-        hint: sibling
-          ? `Eliminate the option that describes ${sibling.def.term} instead.`
-          : `Focus on the defining feature unique to ${def.term}.`,
-        sourceTerm: def.term,
-      });
-    }
+    const distractors = pickSmartDistractors(def, distractorPool, askMode, fallbackTerms);
+    if (distractors.length < 3) continue;
+    const correctAnswer = askMode === 'term' ? def.term : def.definition;
+    const options = shuffle([correctAnswer, ...distractors]);
+
+    const explanation =
+      style === 3 && sibling
+        ? `${def.term}: ${def.definition} By contrast, ${sibling.def.term}: ${sibling.def.definition}`
+        : `${def.term}: ${def.definition}`;
+
+    const hint =
+      level === 'elementary'
+        ? `Think about what ${def.term} does.`
+        : level === 'medical_school'
+          ? sibling && style === 3
+            ? `Rule out the finding associated with ${sibling.def.term}.`
+            : `Focus on the underlying mechanism or hallmark clinical feature.`
+          : `Eliminate options tied to closely related concepts in ${subj}.`;
+
+    items.push({
+      id: uid('q'),
+      kind: 'quiz',
+      topicId: topic.id,
+      topicTitle: topic.title,
+      difficulty: style === 3 && level !== 'elementary' ? 'challenge' : def.difficulty,
+      prompt,
+      options,
+      correctIndex: options.indexOf(correctAnswer),
+      explanation,
+      hint,
+      sourceTerm: def.term,
+    });
   }
 
-  // Supplement naturally from key facts ONLY when fewer definition-based questions exist
+  // Fallback for fact-heavy topics WITHOUT using fill-in-the-blank ("________") inside MCQs!
   if (items.length < limit) {
-    for (const topic of topics) {
-      for (const fact of topic.facts) {
-        if (!fact.keyTerm || fact.keyTerm.length < 3) continue;
-        if (/\.{3,}|\b(figure|table|listing|chapter)\s+\d+/i.test(fact.text)) continue;
-        const regex = new RegExp(`\\b${escapeRegExp(fact.keyTerm)}\\b`, 'i');
-        const match = fact.text.match(regex);
-        if (!match) continue;
-        const target = match[0];
-        const blanked = fact.text.replace(regex, '________');
-        const targetNorm = target.toLowerCase().replace(/s$/, '');
-        const distractors = shuffle(
-          fallbackTerms.filter((k) => {
-            const kn = k.toLowerCase().replace(/s$/, '');
-            return k.length >= 3 && kn !== targetNorm && !kn.includes(targetNorm) && !targetNorm.includes(kn);
-          })
+    const allFacts = topics.flatMap((t) =>
+      t.facts
+        .filter(
+          (f) =>
+            f.text.length >= 30 &&
+            f.text.length <= 210 &&
+            !/\.{3,}|\b(figure|table|listing|chapter)\s+\d+/i.test(f.text)
         )
-          .filter((k, idx, arr) => arr.findIndex((x) => x.toLowerCase().replace(/s$/, '') === k.toLowerCase().replace(/s$/, '')) === idx)
-          .slice(0, 3)
-          .map((k) => capitalizeFirst(k));
-        if (distractors.length < 3) continue;
-        const options = shuffle([target, ...distractors]);
-        items.push({
-          id: uid('q'),
-          kind: 'quiz',
-          topicId: topic.id,
-          topicTitle: topic.title,
-          difficulty: fact.difficulty,
-          prompt: `Which term best completes the following statement?\n"${blanked}"`,
-          options,
-          correctIndex: options.indexOf(target),
-          explanation: fact.text,
-          hint: `Look at the context clues around the blank.`,
-          sourceTerm: target,
-        });
-      }
+        .map((f) => ({ fact: f, topic: t }))
+    );
+
+    for (const { fact, topic } of allFacts) {
+      if (items.length >= limit * 2) break;
+      const otherFacts = shuffle(
+        allFacts.filter(
+          (x) =>
+            x.fact.id !== fact.id &&
+            x.fact.text.toLowerCase() !== fact.text.toLowerCase() &&
+            Math.abs(x.fact.text.length - fact.text.length) < 110
+        )
+      ).slice(0, 3);
+      if (otherFacts.length < 3) continue;
+
+      const options = shuffle([fact.text, ...otherFacts.map((o) => o.fact.text)]);
+      const subj = cleanChapterLabel(topic.title);
+      const stem =
+        level === 'elementary'
+          ? `Which sentence is true about ${subj}?`
+          : level === 'medical_school'
+            ? `Which clinical or physiologic statement specifically applies to ${subj}?`
+            : `Which statement accurately characterizes ${subj}?`;
+
+      items.push({
+        id: uid('q'),
+        kind: 'quiz',
+        topicId: topic.id,
+        topicTitle: topic.title,
+        difficulty: fact.difficulty,
+        prompt: stem,
+        options,
+        correctIndex: options.indexOf(fact.text),
+        explanation: fact.text,
+        hint: `Look closely for the detail specific to ${subj}.`,
+        sourceTerm: fact.keyTerm,
+      });
     }
   }
 
-  // QA self-check: ensure 4 unique, non-empty options on every question
+  // QA self-check: ensure 4 unique, non-empty options and NO blank ("________") prompts in MCQs
   const verified = items.filter((q) => {
     const uniq = new Set(q.options.map((o) => o.trim().toLowerCase()));
-    return q.options.length === 4 && uniq.size === 4 && q.correctIndex >= 0 && q.correctIndex < 4;
+    return (
+      !q.prompt.includes('________') &&
+      q.options.length === 4 &&
+      uniq.size === 4 &&
+      q.correctIndex >= 0 &&
+      q.correctIndex < 4
+    );
   });
 
   return shuffle(verified).slice(0, limit);
@@ -714,6 +784,7 @@ export interface GenerateActivityOptions {
   topicIds?: string[];
   itemCount?: number;
   difficultyFilter?: Difficulty | 'all';
+  academicLevel?: AcademicLevel;
   timerMinutes?: number;
   title?: string;
   origin?: ActivitySet['origin'];
@@ -729,6 +800,9 @@ export function generateActivitySet(opts: GenerateActivityOptions): ActivitySet 
     origin = 'manual',
   } = opts;
 
+  const resolvedLevel: AcademicLevel =
+    opts.academicLevel ?? material.academicLevel ?? detectAcademicLevel(material);
+
   const selectedTopics =
     opts.topicIds && opts.topicIds.length > 0
       ? material.topics.filter((t) => opts.topicIds!.includes(t.id))
@@ -737,7 +811,7 @@ export function generateActivitySet(opts: GenerateActivityOptions): ActivitySet 
 
   let items: ActivityItem[] = [];
   if (type === 'quiz') {
-    items = buildQuizItems(activeTopics, material.topics, difficultyFilter, itemCount);
+    items = buildQuizItems(activeTopics, material.topics, difficultyFilter, itemCount, resolvedLevel);
   } else if (type === 'flashcards') {
     items = buildFlashcardItems(activeTopics, difficultyFilter, itemCount);
   } else if (type === 'true_false') {
@@ -831,7 +905,8 @@ export async function tryGenerateAIEnhancedQuiz(
   material: StudyMaterial,
   topicIds: string[],
   itemCount: number,
-  settings: AppSettings
+  settings: AppSettings,
+  academicLevel?: AcademicLevel
 ): Promise<ActivitySet | null> {
   if (settings.aiProvider === 'local' || !settings.aiApiKey.trim()) {
     return null;
@@ -839,19 +914,23 @@ export async function tryGenerateAIEnhancedQuiz(
 
   const selectedTopics = material.topics.filter((t) => topicIds.includes(t.id));
   const active = selectedTopics.length > 0 ? selectedTopics : material.topics;
+  const level: AcademicLevel =
+    academicLevel ?? material.academicLevel ?? detectAcademicLevel(material);
+  const levelMeta = ACADEMIC_LEVEL_META[level];
   const domain = detectDomain(active);
   const excerpt = active
     .map((t) => `## ${t.title} [id:${t.id}]\n${t.content.slice(0, 1400)}`)
     .join('\n\n')
     .slice(0, 9000);
 
-  const prompt = `You are a college professor writing an entry-level (100-level) midterm exam for a ${domain} course.
+  const prompt = `You are an experienced educator writing an exam calibrated EXACTLY to: ${levelMeta.label} (${levelMeta.description}) for a ${domain} subject.
 Generate ${itemCount} natural, human-written multiple choice questions based on the concepts below.
 
 STRICT RULES:
+- Match vocabulary, sentence length, and reasoning depth STRICTLY to ${levelMeta.label} (e.g., Grade 4 uses simple, clear, friendly sentences; Medical School uses USMLE/board-style clinical vignettes and pathophysiology!).
+- NEVER write fill-in-the-blank ("________") questions inside Multiple Choice.
 - NEVER write phrases like "from your notes", "in the text", "according to the passage", "according to the document", or "from the uploaded file". Write standalone exam questions!
-- Mix Bloom's Taxonomy levels: Understand, Apply (realistic short scenarios), and Analyze (compare/distinguish sibling concepts).
-- All 4 options must be plausible, similar in length, and free of obvious giveaways. Every distractor should represent a realistic student misconception.
+- All 4 options must be plausible, similar in length, and free of obvious giveaways.
 - Explanations must be direct and factual (1-2 sentences, no filler).
 - Return ONLY a valid JSON array with objects:
 {"topicId":"...","prompt":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"...","difficulty":"foundational|core|challenge","sourceTerm":"..."}

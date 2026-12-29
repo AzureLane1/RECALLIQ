@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import type { ActivityType, AppSettings, Difficulty, StudyMaterial } from '../types';
+import type { AcademicLevel, ActivityType, AppSettings, Difficulty, StudyMaterial } from '../types';
 import { ACTIVITY_META } from '../lib/activityGenerator';
+import { ACADEMIC_LEVEL_META, detectAcademicLevel } from '../lib/levelDetector';
 import { ActivityIcon } from './Icons';
 
 const ALL_TYPES: ActivityType[] = [
@@ -20,6 +21,7 @@ export interface CreateActivityPayload {
   topicIds: string[];
   itemCount: number;
   difficultyFilter: Difficulty | 'all';
+  academicLevel?: AcademicLevel;
   timerMinutes?: number;
   title?: string;
   useAi: boolean;
@@ -54,6 +56,11 @@ function CreateActivityForm({
   );
   const [itemCount, setItemCount] = useState(initialType === 'matching' ? 8 : 10);
   const [difficulty, setDifficulty] = useState<Difficulty | 'all'>('all');
+  const [academicLevel, setAcademicLevel] = useState<AcademicLevel>(() =>
+    defaultMaterial
+      ? (defaultMaterial.academicLevel ?? detectAcademicLevel(defaultMaterial))
+      : 'college'
+  );
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
   const [customTitle, setCustomTitle] = useState('');
   const [useAi, setUseAi] = useState(
@@ -66,6 +73,9 @@ function CreateActivityForm({
     setMaterialId(id);
     const mat = materials.find((m) => m.id === id);
     setSelectedTopicIds(mat?.topics.map((t) => t.id) ?? []);
+    if (mat) {
+      setAcademicLevel(mat.academicLevel ?? detectAcademicLevel(mat));
+    }
   };
 
   const toggleTopic = (tid: string) => {
@@ -85,6 +95,7 @@ function CreateActivityForm({
       topicIds: activeTopics,
       itemCount,
       difficultyFilter: difficulty,
+      academicLevel,
       timerMinutes: timerMinutes > 0 ? timerMinutes : undefined,
       title: customTitle.trim() || undefined,
       useAi: useAi && type === 'quiz',
@@ -255,6 +266,29 @@ function CreateActivityForm({
                     <option value="challenge">Challenge</option>
                   </select>
                 </div>
+              </div>
+            ) : null}
+
+            {type === 'quiz' ? (
+              <div className="field">
+                <label className="field-label" htmlFor="act-level">
+                  Question Style / Academic Level
+                </label>
+                <select
+                  id="act-level"
+                  className="select"
+                  value={academicLevel}
+                  onChange={(e) => setAcademicLevel(e.target.value as AcademicLevel)}
+                >
+                  {(Object.keys(ACADEMIC_LEVEL_META) as AcademicLevel[]).map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {ACADEMIC_LEVEL_META[lvl].label}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">
+                  Auto-detected from this document. {ACADEMIC_LEVEL_META[academicLevel].description}
+                </span>
               </div>
             ) : null}
 
