@@ -414,6 +414,7 @@ export function UploadView({
   const [tab, setTab] = useState<'file' | 'paste'>('file');
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progressMsg, setProgressMsg] = useState('');
   const [error, setError] = useState('');
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteText, setPasteText] = useState('');
@@ -422,8 +423,9 @@ export function UploadView({
   const handleFile = async (file: File) => {
     setError('');
     setBusy(true);
+    setProgressMsg('Reading document…');
     try {
-      const parsed = await parseUploadedFile(file);
+      const parsed = await parseUploadedFile(file, (msg) => setProgressMsg(msg));
       const analyzed = analyzeStudyMaterial({
         title: parsed.title,
         fileName: parsed.fileName,
@@ -431,15 +433,18 @@ export function UploadView({
         fileSizeBytes: parsed.fileSizeBytes,
         pageOrSlideCount: parsed.pageOrSlideCount,
         text: parsed.text,
+        figures: parsed.figures,
       });
       onMaterialCreated(analyzed);
-      onNotify(`Analyzed "${analyzed.title}" — ${analyzed.topics.length} topics detected!`, 'ok');
+      const figNote = parsed.figures.length > 0 ? ` • ${parsed.figures.length} figures cropped` : '';
+      onNotify(`Analyzed "${analyzed.title}" — ${analyzed.topics.length} topics detected${figNote}!`, 'ok');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to parse file.';
       setError(message);
       onNotify(message, 'err');
     } finally {
       setBusy(false);
+      setProgressMsg('');
     }
   };
 
@@ -547,10 +552,10 @@ export function UploadView({
           </div>
           <div className="stack-sm" style={{ gap: '0.25rem' }}>
             <span style={{ fontFamily: 'var(--font-display)', fontWeight: 750, fontSize: '1.15rem' }}>
-              {busy ? 'Reading & analyzing topics…' : 'Drop your study file here, or tap to browse'}
+              {busy ? progressMsg || 'Reading & analyzing topics…' : 'Drop your study file here, or tap to browse'}
             </span>
             <span className="text-sm text-secondary">
-              Works fully offline on both Website and Android
+              Extracts chapters, concepts, and embedded figures/diagrams offline
             </span>
           </div>
           <div className="chip-row" style={{ justifyContent: 'center' }}>
@@ -788,6 +793,7 @@ export function MaterialDetailView({
   onBack,
   onRenameTopic,
   onReanalyze,
+  onOpenNotes,
   onQuickCreateActivity,
   onOpenCreateModal,
   onPlayActivity,
@@ -799,6 +805,7 @@ export function MaterialDetailView({
   onBack: () => void;
   onRenameTopic: (topicId: string, newTitle: string) => void;
   onReanalyze: () => void;
+  onOpenNotes: () => void;
   onQuickCreateActivity: (type: ActivityType, topicIds?: string[]) => void;
   onOpenCreateModal: (type: ActivityType, topicIds?: string[]) => void;
   onPlayActivity: (act: ActivitySet) => void;
@@ -854,6 +861,10 @@ export function MaterialDetailView({
             Library
           </button>
           <div className="row-wrap">
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenNotes}>
+              <BookOpen size={14} aria-hidden="true" />
+              AI Study Notes{(material.figures?.length ?? 0) > 0 ? ` (${material.figures!.length} figs)` : ''}
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onReanalyze}>
               <RefreshCw size={14} aria-hidden="true" />
               Re-analyze Topics

@@ -43,6 +43,45 @@ export interface DetectedTopic {
   colorIndex: number;
 }
 
+export interface ExtractedFigure {
+  id: string;
+  dataUrl: string; // compact WebP/JPEG data URL cropped directly from the uploaded file
+  caption: string; // e.g. "Figure 2-3: Arduino Uno and Ethernet Shield"
+  pageOrSlide?: number;
+  topicId?: string;
+  topicTitle?: string;
+  width?: number;
+  height?: number;
+  chapterHint?: string; // e.g. "chapter-2" for accurate matching after re-analysis
+}
+
+export interface StudyNoteSection {
+  id: string;
+  topicId: string;
+  topicTitle: string;
+  weightPct: number;
+  readingMinutes: number;
+  coreIdea: string;
+  keyPoints: string[];
+  definitions: { term: string; definition: string }[];
+  steps: string[];
+  cautions: string[];
+  codeBlocks: string[];
+  figureIds: string[];
+  selfCheck: { question: string; answer: string }[];
+  personalNote?: string;
+}
+
+export interface StudyNoteDocument {
+  id: string;
+  materialId: string;
+  title: string;
+  generatedAt: number;
+  updatedAt: number;
+  origin: 'local' | 'ai_enhanced';
+  sections: StudyNoteSection[];
+}
+
 export interface StudyMaterial {
   id: string;
   title: string;
@@ -54,6 +93,8 @@ export interface StudyMaterial {
   wordCount: number;
   estimatedReadMinutes: number;
   topics: DetectedTopic[];
+  figures?: ExtractedFigure[];
+  notes?: StudyNoteDocument;
   summary: string;
   tags: string[];
   createdAt: number;
@@ -268,6 +309,7 @@ export type NavRoute =
   | 'upload'
   | 'library'
   | 'material'
+  | 'notes'
   | 'activities'
   | 'play'
   | 'report'

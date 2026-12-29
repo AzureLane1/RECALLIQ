@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import mammoth from 'mammoth';
 import JSZip from 'jszip';
+import type { ExtractedFigure } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -12,6 +13,7 @@ export interface ParsedFileResult {
   fileSizeBytes: number;
   pageOrSlideCount?: number;
   text: string;
+  figures: ExtractedFigure[];
 }
 
 const SUPPORTED_EXTENSIONS = new Set([
@@ -24,6 +26,13 @@ const SUPPORTED_EXTENSIONS = new Set([
   'csv',
   'json',
 ]);
+
+const MAX_FIGURES_PER_DOC = 36;
+const MAX_FIGURE_WIDTH_PX = 920;
+
+function uid(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
+}
 
 export function getSupportedAcceptString(): string {
   return '.pdf,.docx,.pptx,.txt,.md,.markdown,.csv,.json,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation';
@@ -51,6 +60,397 @@ function normalizeExtractedText(text: string): string {
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function detectChapterHint(text: string): string | undefined {
+  const m = text.match(/\b(chapter|unit|module|appendix)\s+(\d{1,2}|[a-z])\b/i);
+  if (!m) return undefined;
+  return `${m[1].toLowerCase()}-${m[2].toLowerCase()}`;
+}
+
+function encodeCanvasCompact(canvas: HTMLCanvasElement): string {
+  // Prefer crisp WebP; fallback to JPEG if browser lacks WebP encode
+  const webp = canvas.toDataURL('image/webp', 0.84);
+  if (webp.startsWith('data:image/webp')) return webp;
+  return canvas.toDataURL('image/jpeg', 0.84);
+}
+
+// ---------- PDF Matrix & Bounding Box Helpers ----------
+
+type Mat6 = [number, number, number, number, number, number];
+
+function mulMat(m1: Mat6, m2: Mat6): Mat6 {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+function applyMat(m: Mat6, x: number, y: number): [number, number] {
+  return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+}
+
+interface Box {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function mergeNearbyBoxes(boxes: Box[], gapX = 56, gapY = 30): Box[] {
+  const working = boxes.map((b) => ({ ...b }));
+  let merged = true;
+  while (merged) {
+    merged = false;
+    for (let i = 0; i < working.length; i++) {
+      for (let j = i + 1; j < working.length; j++) {
+        const a = working[i];
+        const b = working[j];
+        const overlapOrNearX = a.minX - gapX <= b.maxX && b.minX - gapX <= a.maxX;
+        const overlapOrNearY = a.minY - gapY <= b.maxY && b.minY - gapY <= a.maxY;
+        if (overlapOrNearX && overlapOrNearY) {
+          working[i] = {
+            minX: Math.min(a.minX, b.minX),
+            minY: Math.min(a.minY, b.minY),
+            maxX: Math.max(a.maxX, b.maxX),
+            maxY: Math.max(a.maxY, b.maxY),
+          };
+          working.splice(j, 1);
+          merged = true;
+          break;
+        }
+      }
+      if (merged) break;
+    }
+  }
+  return working.sort((a, b) => a.minY - b.minY || a.minX - b.minX);
+}
+
+function extractPageImageBoxes(
+  opList: { fnArray: number[]; argsArray: unknown[][] },
+  viewportTransform: number[],
+  canvasWidth: number,
+  canvasHeight: number
+): Box[] {
+  const OPS = pdfjsLib.OPS;
+  const imgOps = new Set([
+    OPS.paintImageXObject,
+    OPS.paintInlineImageXObject,
+    OPS.paintImageMaskXObject,
+    OPS.paintImageXObjectRepeat,
+  ]);
+
+  let ctm: Mat6 = [1, 0, 0, 1, 0, 0];
+  const stack: Mat6[] = [];
+  const vpMat: Mat6 = [
+    viewportTransform[0],
+    viewportTransform[1],
+    viewportTransform[2],
+    viewportTransform[3],
+    viewportTransform[4],
+    viewportTransform[5],
+  ];
+
+  const pageArea = canvasWidth * canvasHeight;
+  const rawBoxes: Box[] = [];
+
+  for (let i = 0; i < opList.fnArray.length; i++) {
+    const fn = opList.fnArray[i];
+    if (fn === OPS.save) {
+      stack.push([...ctm]);
+    } else if (fn === OPS.restore) {
+      ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0];
+    } else if (fn === OPS.transform) {
+      const args = opList.argsArray[i] as number[];
+      if (Array.isArray(args) && args.length >= 6) {
+        ctm = mulMat(ctm, [args[0], args[1], args[2], args[3], args[4], args[5]]);
+      }
+    } else if (imgOps.has(fn)) {
+      const fullMat = mulMat(vpMat, ctm);
+      const corners = [
+        applyMat(fullMat, 0, 0),
+        applyMat(fullMat, 1, 0),
+        applyMat(fullMat, 0, 1),
+        applyMat(fullMat, 1, 1),
+      ];
+      const minX = Math.max(0, Math.min(...corners.map((c) => c[0])));
+      const maxX = Math.min(canvasWidth, Math.max(...corners.map((c) => c[0])));
+      const minY = Math.max(0, Math.min(...corners.map((c) => c[1])));
+      const maxY = Math.min(canvasHeight, Math.max(...corners.map((c) => c[1])));
+      const w = maxX - minX;
+      const h = maxY - minY;
+      const area = w * h;
+
+      // Filter out icons, bullets, thin lines, and full-page solid backgrounds/watermarks
+      const ratio = h > 0 ? w / h : 99;
+      if (w < 85 || h < 52) continue;
+      if (ratio > 7.5 || ratio < 0.14) continue;
+      if (area > pageArea * 0.85) continue;
+
+      rawBoxes.push({ minX, minY, maxX, maxY });
+    }
+  }
+
+  return mergeNearbyBoxes(rawBoxes);
+}
+
+function findCaptionNearPage(lines: string[], figIdxOnPage: number, pageNum: number): string {
+  const capRegex = /^(figure|fig\.?)\s*\d+[-.\d]*\s*[:.—–-]?\s*.+/i;
+  const matches = lines.filter((l) => capRegex.test(l.trim()));
+  if (matches[figIdxOnPage]) {
+    return matches[figIdxOnPage].trim().slice(0, 160);
+  }
+  return `Figure from page ${pageNum}`;
+}
+
+function isBoxMostlyBlank(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+  const sampleStepX = Math.max(1, Math.floor(w / 24));
+  const sampleStepY = Math.max(1, Math.floor(h / 24));
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let nonWhite = 0;
+  let total = 0;
+  for (let y = 0; y < h; y += sampleStepY) {
+    for (let x = 0; x < w; x += sampleStepX) {
+      const idx = (y * w + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+      if (a > 20 && (r < 245 || g < 245 || b < 245)) nonWhite++;
+      total++;
+    }
+  }
+  return total > 0 && nonWhite / total < 0.02;
+}
+
+async function cropFiguresFromPdf(
+  pdf: pdfjsLib.PDFDocumentProxy,
+  pageLineMap: Map<number, { lines: string[]; chapterHint?: string }>,
+  onProgress?: (msg: string) => void
+): Promise<ExtractedFigure[]> {
+  if (typeof document === 'undefined') return [];
+
+  const figures: ExtractedFigure[] = [];
+  const scale = 1.6;
+  const renderCanvas = document.createElement('canvas');
+  const renderCtx = renderCanvas.getContext('2d', { willReadFrequently: true });
+  if (!renderCtx) return [];
+
+  let activeChapterHint: string | undefined;
+
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const pageMeta = pageLineMap.get(pageNum);
+    if (pageMeta?.chapterHint) activeChapterHint = pageMeta.chapterHint;
+    if (figures.length >= MAX_FIGURES_PER_DOC) break;
+
+    // Skip cover page (page 1) unless short doc
+    if (pageNum === 1 && pdf.numPages > 6) continue;
+
+    const page = await pdf.getPage(pageNum);
+    let opList: { fnArray: number[]; argsArray: unknown[][] };
+    try {
+      opList = await page.getOperatorList();
+    } catch {
+      continue;
+    }
+
+    const viewport = page.getViewport({ scale });
+    const boxes = extractPageImageBoxes(
+      opList,
+      viewport.transform,
+      viewport.width,
+      viewport.height
+    );
+    if (boxes.length === 0) continue;
+
+    // Render page only when it actually contains meaningful embedded figures
+    onProgress?.(`Cropping figures from page ${pageNum}/${pdf.numPages}…`);
+    renderCanvas.width = Math.ceil(viewport.width);
+    renderCanvas.height = Math.ceil(viewport.height);
+    renderCtx.fillStyle = '#ffffff';
+    renderCtx.fillRect(0, 0, renderCanvas.width, renderCanvas.height);
+
+    try {
+      await page.render({ canvasContext: renderCtx, viewport, canvas: renderCanvas } as never).promise;
+    } catch {
+      continue;
+    }
+
+    const pad = 12;
+    for (let bIdx = 0; bIdx < boxes.length && figures.length < MAX_FIGURES_PER_DOC; bIdx++) {
+      const box = boxes[bIdx];
+      const sx = Math.max(0, Math.floor(box.minX - pad));
+      const sy = Math.max(0, Math.floor(box.minY - pad));
+      const ex = Math.min(renderCanvas.width, Math.ceil(box.maxX + pad));
+      const ey = Math.min(renderCanvas.height, Math.ceil(box.maxY + pad));
+      const sw = ex - sx;
+      const sh = ey - sy;
+      if (sw < 90 || sh < 56) continue;
+
+      const outScale = sw > MAX_FIGURE_WIDTH_PX ? MAX_FIGURE_WIDTH_PX / sw : 1;
+      const dw = Math.max(1, Math.round(sw * outScale));
+      const dh = Math.max(1, Math.round(sh * outScale));
+
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = dw;
+      cropCanvas.height = dh;
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+      if (!cropCtx) continue;
+      cropCtx.fillStyle = '#ffffff';
+      cropCtx.fillRect(0, 0, dw, dh);
+      cropCtx.drawImage(renderCanvas, sx, sy, sw, sh, 0, 0, dw, dh);
+
+      if (isBoxMostlyBlank(cropCtx, dw, dh)) continue;
+
+      const dataUrl = encodeCanvasCompact(cropCanvas);
+      const caption = findCaptionNearPage(pageMeta?.lines ?? [], bIdx, pageNum);
+
+      figures.push({
+        id: uid('fig'),
+        dataUrl,
+        caption,
+        pageOrSlide: pageNum,
+        width: dw,
+        height: dh,
+        chapterHint: activeChapterHint,
+      });
+    }
+  }
+
+  return figures;
+}
+
+async function parsePdf(
+  buffer: ArrayBuffer,
+  extractFigures: boolean,
+  onProgress?: (msg: string) => void
+): Promise<{ text: string; pages: number; figures: ExtractedFigure[] }> {
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const pdf = await loadingTask.promise;
+  const pageTexts: string[] = [];
+  const pageLineMap = new Map<number, { lines: string[]; chapterHint?: string }>();
+
+  onProgress?.(`Reading ${pdf.numPages} PDF pages…`);
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let lastY: number | null = null;
+    let line = '';
+    const lines: string[] = [];
+
+    for (const item of content.items) {
+      if (!('str' in item)) continue;
+      const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 6) {
+        if (line.trim()) lines.push(line.trim());
+        line = item.str;
+      } else {
+        line += (line && !line.endsWith(' ') && item.str ? ' ' : '') + item.str;
+      }
+      lastY = y;
+    }
+    if (line.trim()) lines.push(line.trim());
+    const joined = lines.join('\n').trim();
+    if (joined) pageTexts.push(joined);
+
+    // Detect chapter header on top 3 lines of this page
+    const headerHint = detectChapterHint(lines.slice(0, 4).join(' '));
+    pageLineMap.set(i, { lines, chapterHint: headerHint });
+  }
+
+  const figures = extractFigures
+    ? await cropFiguresFromPdf(pdf, pageLineMap, onProgress)
+    : [];
+
+  return {
+    text: pageTexts.join('\n\n'),
+    pages: pdf.numPages,
+    figures,
+  };
+}
+
+// Re-extract ONLY figures from an already-uploaded PDF file (e.g. files uploaded before figure cropping!)
+export async function extractFiguresOnlyFromFile(
+  file: File,
+  onProgress?: (msg: string) => void
+): Promise<ExtractedFigure[]> {
+  const ext = getExtension(file.name);
+  const buf = await file.arrayBuffer();
+  if (ext === 'pdf') {
+    const res = await parsePdf(buf, true, onProgress);
+    return res.figures;
+  }
+  if (ext === 'docx') {
+    return extractMediaFromZip(buf, 'word/media/', 'docx');
+  }
+  if (ext === 'pptx') {
+    return extractMediaFromZip(buf, 'ppt/media/', 'pptx');
+  }
+  return [];
+}
+
+async function blobToCompactDataUrl(blob: Blob): Promise<string | null> {
+  if (typeof document === 'undefined') return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    if (img.naturalWidth < 80 || img.naturalHeight < 50) return null;
+    const scale = img.naturalWidth > MAX_FIGURE_WIDTH_PX ? MAX_FIGURE_WIDTH_PX / img.naturalWidth : 1;
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return encodeCanvasCompact(canvas);
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function extractMediaFromZip(
+  buffer: ArrayBuffer,
+  prefix: string,
+  kind: 'docx' | 'pptx'
+): Promise<ExtractedFigure[]> {
+  const zip = await JSZip.loadAsync(buffer);
+  const mediaFiles = Object.keys(zip.files)
+    .filter((n) => n.startsWith(prefix) && /\.(png|jpe?g|webp|gif)$/i.test(n))
+    .sort()
+    .slice(0, MAX_FIGURES_PER_DOC);
+
+  const figures: ExtractedFigure[] = [];
+  for (let i = 0; i < mediaFiles.length; i++) {
+    const name = mediaFiles[i];
+    const ext = name.split('.').pop()?.toLowerCase() || 'png';
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
+    const bytes = await zip.files[name].async('uint8array');
+    if (bytes.byteLength < 6000) continue; // skip tiny icons/bullets
+    const dataUrl = await blobToCompactDataUrl(new Blob([bytes.buffer as ArrayBuffer], { type: mime }));
+    if (!dataUrl) continue;
+    figures.push({
+      id: uid('fig'),
+      dataUrl,
+      caption: kind === 'pptx' ? `Slide Figure ${i + 1}` : `Document Figure ${i + 1}`,
+      pageOrSlide: i + 1,
+    });
+  }
+  return figures;
 }
 
 function parseCsvToReadableText(csv: string): string {
@@ -91,9 +491,7 @@ function parseCsvToReadableText(csv: string): string {
   if (headers.length === 2) {
     formatted.push('# Study Terms');
     for (const row of rows) {
-      if (row[0] && row[1]) {
-        formatted.push(`${row[0]}: ${row[1]}`);
-      }
+      if (row[0] && row[1]) formatted.push(`${row[0]}: ${row[1]}`);
     }
   } else {
     formatted.push('# Imported Data Notes');
@@ -112,22 +510,17 @@ function parseJsonToReadableText(jsonText: string): string {
   if (Array.isArray(parsed)) {
     const lines: string[] = ['# Imported Study Deck'];
     for (const entry of parsed) {
-      if (typeof entry === 'string') {
-        lines.push(entry);
-      } else if (entry && typeof entry === 'object') {
+      if (typeof entry === 'string') lines.push(entry);
+      else if (entry && typeof entry === 'object') {
         const obj = entry as Record<string, unknown>;
         const term = obj.term ?? obj.question ?? obj.front ?? obj.title ?? obj.name;
         const def = obj.definition ?? obj.answer ?? obj.back ?? obj.content ?? obj.description;
-        if (term && def) {
-          lines.push(`${String(term)}: ${String(def)}`);
-        } else {
-          lines.push(Object.values(obj).filter(Boolean).join(': '));
-        }
+        if (term && def) lines.push(`${String(term)}: ${String(def)}`);
+        else lines.push(Object.values(obj).filter(Boolean).join(': '));
       }
     }
     return lines.join('\n');
   }
-
   if (parsed && typeof parsed === 'object') {
     const lines: string[] = [];
     for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
@@ -140,48 +533,13 @@ function parseJsonToReadableText(jsonText: string): string {
   return String(parsed);
 }
 
-async function parsePdf(buffer: ArrayBuffer): Promise<{ text: string; pages: number }> {
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
-  const pdf = await loadingTask.promise;
-  const pageTexts: string[] = [];
-
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    let lastY: number | null = null;
-    let line = '';
-    const lines: string[] = [];
-
-    for (const item of content.items) {
-      if (!('str' in item)) continue;
-      const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
-      if (lastY !== null && y !== null && Math.abs(y - lastY) > 6) {
-        if (line.trim()) lines.push(line.trim());
-        line = item.str;
-      } else {
-        line += (line && !line.endsWith(' ') && item.str ? ' ' : '') + item.str;
-      }
-      lastY = y;
-    }
-    if (line.trim()) lines.push(line.trim());
-    const joined = lines.join('\n').trim();
-    if (joined) {
-      pageTexts.push(joined);
-    }
-  }
-
-  return {
-    text: pageTexts.join('\n\n'),
-    pages: pdf.numPages,
-  };
-}
-
-async function parseDocx(buffer: ArrayBuffer): Promise<string> {
+async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: ExtractedFigure[] }> {
   const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-  return result.value ?? '';
+  const figures = await extractMediaFromZip(buffer, 'word/media/', 'docx');
+  return { text: result.value ?? '', figures };
 }
 
-async function parsePptx(buffer: ArrayBuffer): Promise<{ text: string; slides: number }> {
+async function parsePptx(buffer: ArrayBuffer): Promise<{ text: string; slides: number; figures: ExtractedFigure[] }> {
   const zip = await JSZip.loadAsync(buffer);
   const slideFiles = Object.keys(zip.files)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
@@ -193,6 +551,7 @@ async function parsePptx(buffer: ArrayBuffer): Promise<{ text: string; slides: n
 
   const parser = new DOMParser();
   const slidesOut: string[] = [];
+  const figures: ExtractedFigure[] = [];
 
   for (let i = 0; i < slideFiles.length; i++) {
     const xmlStr = await zip.files[slideFiles[i]].async('string');
@@ -208,47 +567,81 @@ async function parsePptx(buffer: ArrayBuffer): Promise<{ text: string; slides: n
       if (runs) lines.push(runs);
     }
 
+    const slideTitle = lines[0] && lines[0].length <= 80 ? lines[0] : `Slide ${i + 1}`;
     if (lines.length > 0) {
-      const heading = lines[0].length <= 80 ? `# ${lines[0]}` : `# Slide ${i + 1}`;
       const body = lines[0].length <= 80 ? lines.slice(1) : lines;
-      slidesOut.push([heading, ...body].join('\n'));
+      slidesOut.push([`# ${slideTitle}`, ...body].join('\n'));
+    }
+
+    // Link slide relationships -> embedded media images for this exact slide!
+    const relsPath = slideFiles[i].replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
+    if (zip.files[relsPath] && figures.length < MAX_FIGURES_PER_DOC) {
+      const relsXml = await zip.files[relsPath].async('string');
+      const relsDoc = parser.parseFromString(relsXml, 'application/xml');
+      const rels = Array.from(relsDoc.getElementsByTagName('Relationship'));
+      for (const rel of rels) {
+        if (figures.length >= MAX_FIGURES_PER_DOC) break;
+        const target = rel.getAttribute('Target') || '';
+        if (!/media\/.+\.(png|jpe?g|webp|gif)$/i.test(target)) continue;
+        const mediaPath = `ppt/${target.replace(/^(\.\.\/)+/, '')}`;
+        if (!zip.files[mediaPath]) continue;
+        const bytes = await zip.files[mediaPath].async('uint8array');
+        if (bytes.byteLength < 6000) continue;
+        const ext = mediaPath.split('.').pop()?.toLowerCase() || 'png';
+        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
+        const dataUrl = await blobToCompactDataUrl(new Blob([bytes.buffer as ArrayBuffer], { type: mime }));
+        if (!dataUrl) continue;
+        figures.push({
+          id: uid('fig'),
+          dataUrl,
+          caption: `${slideTitle} — Figure`,
+          pageOrSlide: i + 1,
+          topicTitle: slideTitle,
+        });
+      }
     }
   }
 
-  return {
-    text: slidesOut.join('\n\n'),
-    slides: slideFiles.length,
-  };
+  return { text: slidesOut.join('\n\n'), slides: slideFiles.length, figures };
 }
 
-export async function parseUploadedFile(file: File): Promise<ParsedFileResult> {
+export async function parseUploadedFile(
+  file: File,
+  onProgress?: (msg: string) => void
+): Promise<ParsedFileResult> {
   const ext = getExtension(file.name);
   if (!SUPPORTED_EXTENSIONS.has(ext)) {
     throw new Error(
       `Unsupported file format (.${ext}). Please upload PDF, DOCX, PPTX, TXT, Markdown, CSV, or JSON.`
     );
   }
-
   if (file.size === 0) {
     throw new Error('This file appears to be empty.');
   }
 
   let text = '';
   let pageOrSlideCount: number | undefined;
+  let figures: ExtractedFigure[] = [];
 
   if (ext === 'pdf') {
     const buf = await file.arrayBuffer();
-    const res = await parsePdf(buf);
+    const res = await parsePdf(buf, true, onProgress);
     text = res.text;
     pageOrSlideCount = res.pages;
+    figures = res.figures;
   } else if (ext === 'docx') {
     const buf = await file.arrayBuffer();
-    text = await parseDocx(buf);
+    onProgress?.('Extracting DOCX text & embedded figures…');
+    const res = await parseDocx(buf);
+    text = res.text;
+    figures = res.figures;
   } else if (ext === 'pptx') {
     const buf = await file.arrayBuffer();
+    onProgress?.('Extracting PPTX slides & embedded figures…');
     const res = await parsePptx(buf);
     text = res.text;
     pageOrSlideCount = res.slides;
+    figures = res.figures;
   } else if (ext === 'csv') {
     text = parseCsvToReadableText(await file.text());
   } else if (ext === 'json') {
@@ -271,5 +664,6 @@ export async function parseUploadedFile(file: File): Promise<ParsedFileResult> {
     fileSizeBytes: file.size,
     pageOrSlideCount,
     text: normalized,
+    figures,
   };
 }

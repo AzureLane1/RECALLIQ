@@ -31,6 +31,8 @@ db.exec(`
     word_count INTEGER NOT NULL DEFAULT 0,
     estimated_read_minutes INTEGER NOT NULL DEFAULT 1,
     topics_json TEXT NOT NULL,
+    figures_json TEXT NOT NULL DEFAULT '[]',
+    notes_json TEXT,
     summary TEXT NOT NULL DEFAULT '',
     tags_json TEXT NOT NULL DEFAULT '[]',
     reviewed_topic_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -110,6 +112,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 `);
 
+// Safe migrations for existing SQLite databases created before figures/notes were added
+const matCols = new Set(db.prepare('PRAGMA table_info(materials)').all().map((c) => c.name));
+if (!matCols.has('figures_json')) {
+  db.exec("ALTER TABLE materials ADD COLUMN figures_json TEXT NOT NULL DEFAULT '[]';");
+}
+if (!matCols.has('notes_json')) {
+  db.exec('ALTER TABLE materials ADD COLUMN notes_json TEXT;');
+}
+
 export function seedInitialAccounts() {
   const now = Date.now();
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get();
@@ -155,6 +166,8 @@ export function rowToMaterial(row) {
     wordCount: row.word_count,
     estimatedReadMinutes: row.estimated_read_minutes,
     topics: safeParse(row.topics_json, []),
+    figures: safeParse(row.figures_json, []),
+    notes: row.notes_json ? safeParse(row.notes_json, undefined) : undefined,
     summary: row.summary,
     tags: safeParse(row.tags_json, []),
     reviewedTopicIds: safeParse(row.reviewed_topic_ids_json, []),
@@ -224,12 +237,14 @@ export function upsertMaterial(userId, mat) {
   db.prepare(`
     INSERT INTO materials (
       id, user_id, title, file_name, file_type, file_size_bytes, page_or_slide_count,
-      raw_text, word_count, estimated_read_minutes, topics_json, summary, tags_json,
-      reviewed_topic_ids_json, is_sample, created_at, updated_at, last_analyzed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      raw_text, word_count, estimated_read_minutes, topics_json, figures_json, notes_json,
+      summary, tags_json, reviewed_topic_ids_json, is_sample, created_at, updated_at, last_analyzed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
       topics_json = excluded.topics_json,
+      figures_json = excluded.figures_json,
+      notes_json = excluded.notes_json,
       summary = excluded.summary,
       tags_json = excluded.tags_json,
       reviewed_topic_ids_json = excluded.reviewed_topic_ids_json,
@@ -248,6 +263,8 @@ export function upsertMaterial(userId, mat) {
     Number(mat.wordCount || 0),
     Number(mat.estimatedReadMinutes || 1),
     JSON.stringify(mat.topics || []),
+    JSON.stringify(mat.figures || []),
+    mat.notes ? JSON.stringify(mat.notes) : null,
     String(mat.summary || ''),
     JSON.stringify(mat.tags || []),
     JSON.stringify(mat.reviewedTopicIds || []),

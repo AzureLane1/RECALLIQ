@@ -879,6 +879,7 @@ export function analyzeStudyMaterial(input: {
   fileSizeBytes: number;
   pageOrSlideCount?: number;
   text: string;
+  figures?: StudyMaterial['figures'];
   isSample?: boolean;
 }): StudyMaterial {
   const now = Date.now();
@@ -930,6 +931,7 @@ export function analyzeStudyMaterial(input: {
     wordCount: totalSectionWords > 0 ? totalWords : 1,
     estimatedReadMinutes: Math.max(1, Math.ceil(totalWords / 200)),
     topics,
+    figures: input.figures ?? [],
     summary:
       topics.length >= 2
         ? `Covers ${topics.length} distinct ${/^chapter\s+\d+/i.test(topics[0].title) ? 'chapters' : 'topics'}. Largest sections: ${summaryParts.join(', ')}.`

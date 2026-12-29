@@ -22,9 +22,11 @@ import type {
   AppDatabase,
   AppSettings,
   AuthUser,
+  ExtractedFigure,
   ItemResult,
   NavRoute,
   StudyMaterial,
+  StudyNoteDocument,
 } from './types';
 import {
   DEFAULT_SETTINGS,
@@ -36,6 +38,7 @@ import {
 import { api, getStoredToken, setStoredToken } from './lib/api';
 import { buildSampleMaterials } from './lib/sampleMaterials';
 import { analyzeStudyMaterial } from './lib/analyzer';
+import { generateStructuredNotes, tryGenerateAINotes } from './lib/noteMaker';
 import {
   generateActivitySet,
   generateMissedItemsFlashcards,
@@ -58,6 +61,7 @@ import {
 import { AnalyticsView, SettingsView } from './components/InsightsViews';
 import { ActivityPlayer } from './components/ActivityPlayer';
 import { EndReportView } from './components/EndReportView';
+import { NotesView } from './components/NotesView';
 import {
   CreateActivityModal,
   type CreateActivityPayload,
@@ -96,6 +100,7 @@ export default function App() {
     topicIds?: string[];
   }>({ open: false });
   const [isCreating, setIsCreating] = useState(false);
+  const [isGeneratingNotes, setIsGeneratingNotes] = useState(false);
 
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -385,12 +390,14 @@ export default function App() {
         fileSizeBytes: target.fileSizeBytes,
         pageOrSlideCount: target.pageOrSlideCount,
         text: target.rawText,
+        figures: target.figures ?? [],
         isSample: target.isSample,
       });
       const updated: StudyMaterial = {
         ...reanalyzed,
         createdAt: target.createdAt,
         reviewedTopicIds: [],
+        notes: undefined, // Rebuild notes cleanly on next open with new chapter IDs
       };
       setDb((prev) => ({
         ...prev,
@@ -405,6 +412,119 @@ export default function App() {
       );
     },
     [db.materials, currentUser, backendOnline, notify]
+  );
+
+  const saveMaterialUpdate = useCallback(
+    (materialId: string, updater: (m: StudyMaterial) => StudyMaterial) => {
+      setDb((prev) => {
+        const nextMaterials = prev.materials.map((m) =>
+          m.id === materialId ? updater(m) : m
+        );
+        const changed = nextMaterials.find((m) => m.id === materialId);
+        if (changed && currentUser && backendOnline) {
+          api.saveMaterial(changed).catch(() => {});
+        }
+        return { ...prev, materials: nextMaterials };
+      });
+    },
+    [currentUser, backendOnline]
+  );
+
+  const handleOpenNotes = useCallback(
+    (materialId: string) => {
+      const mat = db.materials.find((m) => m.id === materialId);
+      if (!mat) return;
+      if (!mat.notes || mat.notes.sections.length !== mat.topics.length) {
+        const generated = generateStructuredNotes(mat);
+        saveMaterialUpdate(materialId, (m) => ({
+          ...m,
+          notes: generated,
+          updatedAt: Date.now(),
+        }));
+      }
+      setActiveMaterialId(materialId);
+      navigate('notes');
+    },
+    [db.materials, saveMaterialUpdate]
+  );
+
+  const handleRegenerateNotes = useCallback(
+    async (materialId: string, useAi: boolean) => {
+      const mat = db.materials.find((m) => m.id === materialId);
+      if (!mat) return;
+      setIsGeneratingNotes(true);
+      try {
+        let nextNotes: StudyNoteDocument | null = null;
+        if (useAi) {
+          nextNotes = await tryGenerateAINotes(mat, db.settings);
+          if (!nextNotes) notify('AI endpoint unavailable — generated locally instead.', 'info');
+        }
+        if (!nextNotes) nextNotes = generateStructuredNotes(mat);
+        saveMaterialUpdate(materialId, (m) => ({
+          ...m,
+          notes: nextNotes!,
+          updatedAt: Date.now(),
+        }));
+        notify(
+          nextNotes.origin === 'ai_enhanced'
+            ? 'Refined notes with AI!'
+            : 'Rebuilt clean structured study notes!',
+          'ok'
+        );
+      } finally {
+        setIsGeneratingNotes(false);
+      }
+    },
+    [db.materials, db.settings, saveMaterialUpdate, notify]
+  );
+
+  const handleAttachFigures = useCallback(
+    (materialId: string, figures: ExtractedFigure[]) => {
+      saveMaterialUpdate(materialId, (m) => {
+        const updatedMat: StudyMaterial = {
+          ...m,
+          figures,
+          updatedAt: Date.now(),
+        };
+        const rebuiltNotes = generateStructuredNotes(updatedMat);
+        return { ...updatedMat, notes: rebuiltNotes };
+      });
+    },
+    [saveMaterialUpdate]
+  );
+
+  const handleRemoveFigure = useCallback(
+    (materialId: string, figureId: string) => {
+      saveMaterialUpdate(materialId, (m) => ({
+        ...m,
+        figures: (m.figures ?? []).filter((f) => f.id !== figureId),
+        notes: m.notes
+          ? {
+              ...m.notes,
+              updatedAt: Date.now(),
+              sections: m.notes.sections.map((s) => ({
+                ...s,
+                figureIds: s.figureIds.filter((id) => id !== figureId),
+              })),
+            }
+          : undefined,
+        updatedAt: Date.now(),
+      }));
+    },
+    [saveMaterialUpdate]
+  );
+
+  const handleUpdateFigureCaption = useCallback(
+    (materialId: string, figureId: string, caption: string) => {
+      saveMaterialUpdate(materialId, (m) => ({
+        ...m,
+        figures: (m.figures ?? []).map((f) =>
+          f.id === figureId ? { ...f, caption } : f
+        ),
+        updatedAt: Date.now(),
+      }));
+    },
+    [saveMaterialUpdate]
   );
 
   const handleRenameTopic = (materialId: string, topicId: string, newTitle: string) => {
@@ -853,6 +973,7 @@ export default function App() {
               onBack={() => navigate('library')}
               onRenameTopic={(tid, newTitle) => handleRenameTopic(activeMaterial.id, tid, newTitle)}
               onReanalyze={() => handleReanalyzeMaterial(activeMaterial.id)}
+              onOpenNotes={() => handleOpenNotes(activeMaterial.id)}
               onQuickCreateActivity={(type, topicIds) =>
                 handleQuickCreateActivity(activeMaterial, type, topicIds)
               }
@@ -873,6 +994,31 @@ export default function App() {
                 setAnalyticsMaterialFilter(activeMaterial.id);
                 navigate('analytics');
               }}
+            />
+          ) : null}
+
+          {route === 'notes' && activeMaterial && activeMaterial.notes ? (
+            <NotesView
+              material={activeMaterial}
+              notes={activeMaterial.notes}
+              settings={db.settings}
+              isGenerating={isGeneratingNotes}
+              onBack={() => navigate('material')}
+              onRegenerate={(useAi) => void handleRegenerateNotes(activeMaterial.id, useAi)}
+              onUpdateNotes={(nextNotes) =>
+                saveMaterialUpdate(activeMaterial.id, (m) => ({
+                  ...m,
+                  notes: nextNotes,
+                  updatedAt: Date.now(),
+                }))
+              }
+              onAttachFigures={(figs) => handleAttachFigures(activeMaterial.id, figs)}
+              onRemoveFigure={(fid) => handleRemoveFigure(activeMaterial.id, fid)}
+              onUpdateFigureCaption={(fid, cap) =>
+                handleUpdateFigureCaption(activeMaterial.id, fid, cap)
+              }
+              onQuizTopic={(tid) => handleQuickCreateActivity(activeMaterial, 'quiz', [tid])}
+              onNotify={notify}
             />
           ) : null}
 
