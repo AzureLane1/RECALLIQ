@@ -149,10 +149,37 @@ function capitalizeFirst(s: string): string {
 function fixWrapAndNoise(s: string): string {
   return s
     .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2')
-    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '')
-    .replace(/\s+([.,;:!?])/g, '$1') // fix "index.html ." -> "index.html."
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]|\uFE0E|\uFE0F/gu, '')
+    .replace(/\s+and can be downloaded from\s+https?:\/\/\S+/gi, '')
+    .replace(/\s+hosted at\s+https?:\/\/\S+/gi, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+([.,;:!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function isPluralSubject(term: string): boolean {
+  const t = term.trim();
+  if (!t) return false;
+  // Known plural academic terms vs singular words ending in -s (e.g. meiosis, mitosis, glycolysis, osmosis, diagnosis, stenosis, analysis, process, class, bypass)
+  if (/(sis|tis|us|ss|is|x|us|as|os)$/i.test(t) && !/^(canals|seeds|roots|leaves|ribosomes|lysosomes|railroads|acts|unions|pins|valves|leads|waves|sensors|buttons|variables|constants)$/i.test(t)) {
+    return false;
+  }
+  if (/\b(leaves|mice|teeth|feet|children|bacteria|fungi|stimuli|criteria|phenomena)\b$/i.test(t)) {
+    return true;
+  }
+  const last = t.split(/\s+/).pop() || '';
+  return last.length >= 4 && /s$/i.test(last) && !/^(os|dns|gps|sms|tls|ssl|aws|gas|bus|ios|vsd|asd|pda|rbbb|lbbb|qrs|ac|dc|pc|tv)$/i.test(last);
+}
+
+function isGenericTopicTitle(title: string): boolean {
+  return /^(core overview|overview|section\s+\d+|topic\s+\d+)$/i.test(title.trim());
+}
+
+function containsCodeOrUrl(text: string): boolean {
+  return /https?:\/\/|www\.|\/\/[a-z0-9.-]+\.[a-z]{2,}|\$[a-zA-Z_]\w*|\\n|;\s*\}|==\s*"|!=\s*"|\bvoid\s+\w+\(|\bSerial\.|\bdigitalWrite|\banalogRead|\bfunction\s+\w+\(\)|#include|\bin this book\b|\bcomplete url\b|\bquery string\b|\bhosted at\b|\bscript tag\b|\bcode \(arduino\)\b|\bgoogleapis\b/i.test(
+    text
+  );
 }
 
 function normalizeForDedupe(s: string): string {
@@ -182,6 +209,7 @@ function isNaturalDefinition(d: DefinitionPair): boolean {
   const term = d.term.trim();
   const def = fixWrapAndNoise(d.definition);
   if (term.length < 3 || def.length < 18) return false;
+  if (containsCodeOrUrl(term + ' ' + def)) return false;
   if (/\.{3,}/.test(def)) return false;
   if (/[,;:]\s*\.?$/.test(def)) return false;
   if (/\b(figure|fig\.|table|listing|chapter|section|this section|in later sections|in earlier sections|you will see|in this case|same as|already an|as well\b|view a list|specify what|next three buttons|in arduino code only)\b/i.test(term + ' ' + def)) {
@@ -193,39 +221,55 @@ function isNaturalDefinition(d: DefinitionPair): boolean {
   if (/^(disorder|details|detail|description|overview|summary|code in|understanding|initiating|continue|whenever|schedule|view|specify|changes|change)\b/i.test(term)) {
     return false;
   }
-  // Reject tautological giveaway definitions that literally repeat the full term (e.g. "Constants and variables: Defines all constants and variables")
   if (term.length >= 6 && def.toLowerCase().includes(term.toLowerCase()) && def.split(/\s+/).length <= 8) {
     return false;
   }
-  // Reject sentences cut off mid-thought
   if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|but|that|which|who|this|these|those|their|your|its|through|across|during|within|without|between|under|over|into|onto|upon|about|as|per|via|than|then|standard|custom|human|different|various|certain|remote|local|global|external|internal|digital|analog|primary|secondary|required|following)\.?$/i.test(def)) {
     return false;
   }
-  // Reject duplicate word artifacts like "MQTT MQTT" or "Effektif Workflow Effektif"
   const tw = term.split(/\s+/);
   if (tw.length >= 2 && tw[tw.length - 1].toLowerCase() === tw[0].toLowerCase()) return false;
   return true;
 }
 
-type DefGrammar = 'cause' | 'verb' | 'adj' | 'clause' | 'noun';
+type DefGrammar = 'cause' | 'passive' | 'verb' | 'adj' | 'clause' | 'noun';
 
 function classifyDefinitionGrammar(body: string): DefGrammar {
   const t = body.trim();
   if (/^(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\b/i.test(t)) {
     return 'cause';
   }
+  if (/^(invented|patented|improved|discovered|built|created|developed|founded|established|proposed|designed|authored|coined|written|engineered|introduced|formed|adopted|enacted|passed)\s+(by|in|during|for|to|with|under)\b/i.test(t)) {
+    return 'passive';
+  }
   if (/^(categorized|used|designed|intended|built|stored|defined|useful|essential|responsible|available|helpful|ideal|suited|located|placed|configured)\b/i.test(t)) {
     return 'adj';
   }
-  // Action verbs (both singular 3rd-person and plural/base verbs common in Grade 4 / school notes)
-  if (/^(produces?|synthesizes?|generates?|stores?|contains?|breaks?|converts?|uses?|modifies|modify|unwinds?|copies|copy|oxidizes?|builds?|moves?|divides?|executes?|selects?|assigns?|maps?|regulates?|controls?|coordinates?|prevents?|enables?|allows?|provides?|creates?|sends?|receives?|measures?|captures?|transmits?|schedules?|interrupts?|eliminates?|improves?|lowers?|accelerates?|separates?|absorbs?|fixes|fix|pumps?|collects?|monitors?|tracks?|processes|process|protects?|supports?|handles?|runs?|operates?|lets?|helps?|carries|carry|makes?|grows?|keeps?|holds?|gives?|takes?|forms?|causes?|works?|anchors?|feeds?|fights?|digests?|filters?)\b/i.test(t)) {
+  if (/^(produces?|synthesizes?|generates?|stores?|contains?|breaks?|converts?|uses?|modifies|modify|unwinds?|copies|copy|oxidizes?|builds?|moves?|divides?|executes?|selects?|assigns?|maps?|regulates?|controls?|coordinates?|prevents?|enables?|allows?|provides?|creates?|sends?|receives?|measures?|captures?|transmits?|schedules?|interrupts?|eliminates?|improves?|lowers?|accelerates?|separates?|absorbs?|fixes|fix|pumps?|collects?|monitors?|tracks?|processes|process|protects?|supports?|handles?|runs?|operates?|lets?|helps?|carries|carry|makes?|grows?|keeps?|holds?|gives?|takes?|forms?|causes?|works?|anchors?|feeds?|fights?|digests?|filters?|introduced|engineered|established|founded|developed|improved|patented|invented|discovered)\b/i.test(t)) {
     return 'verb';
   }
-  // Full independent clause (e.g. "plants use warm light...", "they stay in the soil...")
   if (/^(plants|animals|humans|cells|it|they|this|these|there|you|we|the\s+[a-z]+\s+(is|are|was|were|uses|has|have|makes|keeps|helps|runs|moves|carries|sends|absorbs|produces))\b/i.test(t)) {
     return 'clause';
   }
   return 'noun';
+}
+
+function buildGrammaticalStatement(term: string, rawDef: string): string {
+  const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(rawDef)));
+  const grammar = classifyDefinitionGrammar(body);
+  const plural = isPluralSubject(term);
+  const be = plural ? 'are' : 'is';
+  const wasWere = plural ? 'were' : 'was';
+  const ref = plural ? 'refer to' : 'refers to';
+  const verbBody = plural
+    ? body
+    : body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects');
+
+  if (grammar === 'verb') return `${term} ${verbBody}.`;
+  if (grammar === 'passive') return `${term} ${wasWere} ${body}.`;
+  if (grammar === 'cause' || grammar === 'adj') return `${term} ${be} ${body}.`;
+  if (grammar === 'clause') return `${term}: ${capitalizeFirst(body)}.`;
+  return `${term} ${ref} ${body}.`;
 }
 
 function cleanDefinitionBody(def: string): string {
@@ -527,10 +571,13 @@ function formatQuizStem(
 
   if (level === 'medical_school') {
     const vignette = pickMedVignetteOpener(body + ' ' + term);
+    const isSoundPhenom = /\b(s1|s2|s3|s4|splitting|inspiratory|vibration|delay|expedite|click|snap|rub)\b/i.test(term);
     if (style === 0) {
       if (grammar === 'cause') {
         return {
-          prompt: `${vignette}. Evaluation points to pathophysiology ${body}. Which clinical finding or diagnosis is MOST likely?`,
+          prompt: isSoundPhenom
+            ? `During cardiac auscultation, a clinician considers pathophysiology ${body}. Which physiologic or auscultatory finding is MOST consistent with this mechanism?`
+            : `${vignette}. Evaluation points to pathophysiology ${body}. Which clinical finding or condition is MOST likely?`,
           askMode: 'term',
         };
       }
@@ -586,7 +633,7 @@ function formatQuizStem(
     }
     return {
       prompt: siblingTerm
-        ? `${vignette}. Your team is narrowing the differential diagnosis between ${term} and ${siblingTerm}. Which finding MOST specifically favors ${term}?`
+        ? `${vignette}. Your team is narrowing the differential diagnosis between ${term} and ${siblingTerm}. Which mechanism or associated feature MOST specifically favors ${term}?`
         : `On a clinical shifting exam, which statement MOST accurately characterizes ${term}?`,
       askMode: 'definition',
     };
@@ -738,6 +785,7 @@ function buildQuizItems(
         .filter((f) => {
           const txt = fixWrapAndNoise(f.text);
           if (txt.length < 34 || txt.length > 210) return false;
+          if (containsCodeOrUrl(txt)) return false;
           if (/\.{3,}|[,;:]\s*\.?$|\b(figure|table|listing|chapter|section|this section|in later sections|you will see)\b/i.test(txt)) return false;
           if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|through|standard|remote|custom|digital|analog)\.?$/i.test(txt)) return false;
           return true;
@@ -877,14 +925,7 @@ function buildTrueFalseItems(
 
     if (makeFalse && candidates.length > 0) {
       const swapped = pickOne(candidates).def;
-      const swappedBody = lowerFirst(cleanDefinitionBody(swapped.definition));
-      const grammar = classifyDefinitionGrammar(swappedBody);
-      const statement =
-        grammar === 'verb'
-          ? `${def.term} ${swappedBody.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
-          : grammar === 'cause'
-            ? `${def.term} is ${swappedBody}.`
-            : `${def.term} refers to ${swappedBody}.`;
+      const statement = buildGrammaticalStatement(def.term, swapped.definition);
       items.push({
         id: uid('tf'),
         kind: 'true_false',
@@ -898,14 +939,7 @@ function buildTrueFalseItems(
         sourceTerm: def.term,
       });
     } else {
-      const body = lowerFirst(cleanDefinitionBody(def.definition));
-      const grammar = classifyDefinitionGrammar(body);
-      const statement =
-        grammar === 'verb'
-          ? `${def.term} ${body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
-          : grammar === 'cause'
-            ? `${def.term} is ${body}.`
-            : `${def.term} refers to ${body}.`;
+      const statement = buildGrammaticalStatement(def.term, def.definition);
       items.push({
         id: uid('tf'),
         kind: 'true_false',
@@ -923,16 +957,19 @@ function buildTrueFalseItems(
   if (items.length < limit) {
     for (const topic of shuffle(topics)) {
       for (const fact of shuffle(topic.facts)) {
-        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
+        const cleanFact = fixWrapAndNoise(fact.text);
+        if (containsCodeOrUrl(cleanFact)) continue;
+        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(cleanFact)) continue;
+        if (!/\b(is|are|was|were|has|have|had|can|will|causes?|produces?|results?|leads?|occurs?|prevents?|allows?|enables?|generates?|synthesizes?|uses?|carries?|stores?|controls?|regulates?|contains?|divides?|executes?|absorbs?|makes?|grows?)\b/i.test(cleanFact)) continue;
         items.push({
           id: uid('tf'),
           kind: 'true_false',
           topicId: topic.id,
           topicTitle: topic.title,
           difficulty: fact.difficulty,
-          statement: fact.text,
+          statement: cleanFact,
           isTrue: true,
-          explanation: `True. ${fact.text}`,
+          explanation: `True. ${cleanFact}`,
           sourceTerm: fact.keyTerm,
         });
       }
@@ -953,16 +990,22 @@ function buildFillBlankItems(
   for (const { def, topic } of pool) {
     const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(def.definition)));
     const grammar = classifyDefinitionGrammar(body);
+    const plural = isPluralSubject(def.term);
     const wordHint = def.term
       .split(/\s+/)
       .map((w) => `${w[0]}${'_'.repeat(Math.max(1, w.length - 1))}`)
       .join(' ');
+    const safeVerb = body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects');
     const sentenceWithBlank =
       grammar === 'verb'
-        ? `________ ${body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
-        : grammar === 'cause'
-          ? `________ is ${body}.`
-          : `The term ________ refers to ${body}.`;
+        ? `________ ${safeVerb}.`
+        : grammar === 'passive'
+          ? `________ ${plural ? 'were' : 'was'} ${body}.`
+          : grammar === 'cause' || grammar === 'adj'
+            ? `________ ${plural ? 'are' : 'is'} ${body}.`
+            : grammar === 'clause'
+              ? `________: ${capitalizeFirst(body)}.`
+              : `The term ________ refers to ${body}.`;
     items.push({
       id: uid('fb'),
       kind: 'fill_blank',
@@ -981,10 +1024,12 @@ function buildFillBlankItems(
   if (items.length < limit) {
     for (const topic of shuffle(topics)) {
       for (const fact of shuffle(topic.facts)) {
+        const cleanFact = fixWrapAndNoise(fact.text);
         if (!fact.keyTerm || fact.keyTerm.length < 3) continue;
-        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
-        const re = new RegExp(`\\b${escapeRegExp(fact.keyTerm)}\\b`, 'i');
-        const match = fact.text.match(re);
+        if (containsCodeOrUrl(cleanFact)) continue;
+        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(cleanFact)) continue;
+        const re = new RegExp(`(?<![./\\-])\\b${escapeRegExp(fact.keyTerm)}\\b(?![./\\-])`, 'i');
+        const match = cleanFact.match(re);
         if (!match) continue;
         const answer = match[0];
         items.push({
@@ -993,11 +1038,11 @@ function buildFillBlankItems(
           topicId: topic.id,
           topicTitle: topic.title,
           difficulty: fact.difficulty,
-          sentenceWithBlank: fact.text.replace(re, '________'),
+          sentenceWithBlank: cleanFact.replace(re, '________'),
           answer,
           acceptableAnswers: [answer.toLowerCase()],
           hint: `Starts with "${answer[0].toUpperCase()}" (${answer.length} letters).`,
-          explanation: fact.text,
+          explanation: cleanFact,
           sourceTerm: answer,
         });
       }
@@ -1054,10 +1099,12 @@ function buildShortAnswerItems(
   const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const items: ShortAnswerItem[] = pool.map(({ def, topic }) => {
     const subj = cleanChapterLabel(topic.title);
+    const be = isPluralSubject(def.term) ? 'are' : 'is';
+    const inSubj = isGenericTopicTitle(subj) ? '' : ` in ${subj}`;
     const prompts = [
-      `Briefly explain what ${def.term} is and how it works in ${subj}.`,
+      `Briefly explain what ${def.term} ${be} and how it functions${inSubj}.`,
       `In one or two concise sentences, explain the significance of ${def.term}.`,
-      `How would you distinguish ${def.term} during an oral or written exam in ${subj}?`,
+      `How would you distinguish ${def.term} from closely related concepts${inSubj}?`,
     ];
     return {
       id: uid('sa'),

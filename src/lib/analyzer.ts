@@ -775,7 +775,9 @@ function dedupeRepeatedWords(phrase: string): string {
 function fixPdfLineWrapArtifacts(text: string): string {
   return text
     .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2') // "location- aware" -> "location-aware"
-    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '') // strip stray decorative emojis from table cells
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]|\uFE0E|\uFE0F/gu, '') // strip emojis & variation selectors
+    .replace(/\.{2,}/g, '.') // collapse ".." or stray ellipses inside sentences
+    .replace(/\s+([.,;:!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -944,6 +946,18 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
   return defs.slice(0, 18);
 }
 
+function isCodeOrPromoSentence(s: string): boolean {
+  if (/https?:\/\/|www\.|\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(s)) return true;
+  if (/\$[a-zA-Z_]\w*|\\n|\{\s*\$|\}\s*else|;\s*\}|==\s*"|!=\s*"|\bvoid\s+\w+\(|\bSerial\.|\bdigitalWrite|\banalogRead|\bfunction\s+\w+\(\)|#include|\bscript tag\b|\bcode \(arduino\)\b/i.test(s)) {
+    return true;
+  }
+  if (/\b(in this book|example in this book|complete url|query string|download from|downloaded from|hosted at|listing\s+\d|figure\s+\d|fig\.\s*\d|table\s+\d|chapter\s+\d|in later sections|in earlier sections|you will see)\b/i.test(s)) {
+    return true;
+  }
+  if (/[<>{}[\];]{2,}/.test(s)) return true;
+  return false;
+}
+
 function extractFacts(
   content: string,
   topicId: string,
@@ -956,10 +970,16 @@ function extractFacts(
   const kwSet = new Set(keywords.map((k) => k.toLowerCase()));
   const scored: { s: string; score: number; keyTerm: string }[] = [];
 
-  for (const s of sentences) {
+  for (const rawS of sentences) {
+    const s = fixPdfLineWrapArtifacts(rawS);
+    if (isCodeOrPromoSentence(s)) continue;
     const words = s.split(/\s+/);
-    if (words.length < 7 || words.length > 42) continue;
+    if (words.length < 7 || words.length > 40) continue;
     const lower = s.toLowerCase();
+    // Skip fragments that don't have a clear verb (incomplete table rows)
+    if (!/\b(is|are|was|were|has|have|had|can|will|does|do|causes?|produces?|results?|leads?|occurs?|prevents?|allows?|enables?|generates?|synthesizes?|uses?|carries?|stores?|controls?|regulates?|contains?|divides?|executes?|absorbs?|makes?|grows?|transmits?|communicates?|provides?|measures?|converts?|builds?|splits?|reduces?|increases?|lowers?|decreases?|modifies|breaks?|operates?|connects?|supports?|requires?|consists?)\b/i.test(s)) {
+      continue;
+    }
     let score = 0;
     let bestKw = '';
 
