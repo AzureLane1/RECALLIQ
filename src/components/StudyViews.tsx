@@ -833,9 +833,14 @@ export function MaterialDetailView({
     'var(--topic-5)',
   ];
 
-  // Detect old/fragmented scans (e.g. duplicate PDF running headers or >25 split fragments)
+  // Detect old/fragmented scans OR dropped text (e.g. flattened DOCX tables where <55% words survived!)
+  const totalSectionWords = Math.max(
+    1,
+    material.topics.reduce((sum, t) => sum + Math.max(1, t.wordCount), 0)
+  );
   const looksFragmented = useMemo(() => {
     if (material.topics.length > 25) return true;
+    if (material.wordCount >= 400 && totalSectionWords < material.wordCount * 0.5) return true;
     const seen = new Set<string>();
     for (const t of material.topics) {
       const k = t.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -843,12 +848,7 @@ export function MaterialDetailView({
       seen.add(k);
     }
     return false;
-  }, [material.topics]);
-
-  const totalSectionWords = Math.max(
-    1,
-    material.topics.reduce((sum, t) => sum + Math.max(1, t.wordCount), 0)
-  );
+  }, [material.topics, material.wordCount, totalSectionWords]);
   const isChapterBased = material.topics.some((t) => /^chapter\s+\d+/i.test(t.title));
 
   return (

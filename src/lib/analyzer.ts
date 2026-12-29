@@ -30,6 +30,10 @@ const STOP_WORDS = new Set([
   'either', 'neither', 'rather', 'always', 'never', 'still', 'next', 'following', 'shown',
   'figure', 'table', 'listing', 'code', 'step', 'steps', 'click', 'select', 'open', 'connect',
   'value', 'values', 'sure', 'using', 'file', 'files', 'data', 'create', 'created',
+  'required', 'normal', 'common', 'present', 'due', 'secondary', 'increased', 'decreased',
+  'reduced', 'start', 'end', 'left', 'right', 'upper', 'lower', 'mild', 'severe', 'acute',
+  'chronic', 'total', 'based', 'shows', 'causes', 'associated', 'related', 'sided', 'wide',
+  'narrow', 'deep', 'high', 'low', 'good', 'bad', 'true', 'false', 'center', 'middle',
 ]);
 
 // Known technical acronyms to preserve casing when formatting titles
@@ -98,6 +102,45 @@ const ACRONYM_MAP: Record<string, string> = {
   spi: 'SPI',
   i2c: 'I2C',
   uart: 'UART',
+  ecg: 'ECG',
+  ekg: 'EKG',
+  qrs: 'QRS',
+  av: 'AV',
+  sa: 'SA',
+  svt: 'SVT',
+  vt: 'VT',
+  vf: 'VF',
+  af: 'AF',
+  afib: 'AFib',
+  chf: 'CHF',
+  mi: 'MI',
+  pda: 'PDA',
+  vsd: 'VSD',
+  asd: 'ASD',
+  tof: 'TOF',
+  rbb: 'RBBB',
+  lbb: 'LBBB',
+  rbbb: 'RBBB',
+  lbbb: 'LBBB',
+  hlhs: 'HLHS',
+  tga: 'TGA',
+  bp: 'BP',
+  hr: 'HR',
+  co: 'CO',
+  lv: 'LV',
+  rv: 'RV',
+  la: 'LA',
+  ra: 'RA',
+  s1: 'S1',
+  s2: 'S2',
+  s3: 'S3',
+  s4: 'S4',
+  pvc: 'PVC',
+  pac: 'PAC',
+  mvp: 'MVP',
+  st: 'ST',
+  pr: 'PR',
+  qt: 'QT',
 };
 
 const SMALL_WORDS = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with']);
@@ -569,25 +612,45 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
 }
 
 /**
- * Priority 3: Fallback auto-split for headingless plain prose notes.
+ * Priority 3: Fallback auto-split for headingless plain prose OR flattened table notes.
+ * NEVER drops short table cells or bullet fragments (< 12 words)!
  */
 function segmentPlainProse(text: string): RawSection[] {
-  const paras = text
+  const blocks = text
     .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.split(/\s+/).filter(Boolean).length >= 12);
+    .map((p) => p.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((p) => p.length > 0);
 
-  if (paras.length >= 3) {
-    const targetGroups = Math.min(6, Math.max(2, Math.ceil(paras.length / 2)));
-    const perGroup = Math.ceil(paras.length / targetGroups);
+  // If flattened single-cell DOCX tables produced hundreds of tiny blocks, group lines densely first
+  const totalWords = text.split(/\s+/).filter(Boolean).length;
+  const avgBlockWords = blocks.length > 0 ? totalWords / blocks.length : totalWords;
+  const units: string[] =
+    avgBlockWords < 8 && blocks.length > 12
+      ? text
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .reduce<string[]>((acc, line, idx) => {
+            // Merge every ~10 table cells / short lines into a cohesive block
+            const bucket = Math.floor(idx / 10);
+            acc[bucket] = acc[bucket] ? `${acc[bucket]}. ${line}` : line;
+            return acc;
+          }, [])
+      : blocks;
+
+  if (units.length >= 4) {
+    const targetGroups = Math.min(6, Math.max(2, Math.ceil(units.length / 4)));
+    const perGroup = Math.ceil(units.length / targetGroups);
     const autoSections: RawSection[] = [];
-    for (let i = 0; i < paras.length; i += perGroup) {
-      const chunk = paras.slice(i, i + perGroup).join('\n\n');
+    for (let i = 0; i < units.length; i += perGroup) {
+      const chunk = units.slice(i, i + perGroup).join('\n\n');
       const kws = extractKeywordsFromText(chunk, new Map(), 2);
       const derivedTitle =
         kws.length > 0
-          ? kws.map((k) => ACRONYM_MAP[k] ?? (k.charAt(0).toUpperCase() + k.slice(1))).join(' & ')
-          : `Topic ${autoSections.length + 1}`;
+          ? kws
+              .map((k) => ACRONYM_MAP[k.toLowerCase()] ?? (k.charAt(0).toUpperCase() + k.slice(1)))
+              .join(' & ')
+          : `Section ${autoSections.length + 1}`;
       autoSections.push({
         key: `auto-${autoSections.length + 1}`,
         title: derivedTitle,
@@ -691,18 +754,29 @@ function estimateDifficulty(text: string): Difficulty {
   return 'foundational';
 }
 
+const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false)\b/i;
+
+const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to)\b/i;
+
+const TERM_BAD_END = /\b(is|are|was|were|be|been|to|of|in|on|at|by|for|with|from|the|a|an|and|or|but|as|that|this|these|those|it|its|if|then|than|not|no)$/i;
+
 function isGoodTerm(raw: string): boolean {
   const cleaned = raw.trim().replace(/^[•\-*\d.)\s]+/, '').replace(/[*:_]+$/g, '');
-  if (cleaned.length < 2 || cleaned.length > 52) return false;
+  if (cleaned.length < 3 || cleaned.length > 48) return false;
   const words = cleaned.split(/\s+/);
-  if (words.length > 5) return false;
-  if (
-    /^(it|this|that|these|those|they|he|she|we|you|there|here|in|on|at|for|when|while|if|however|therefore|note|tip|warning|example|figure|table|listing|chapter|section|contents|step|output|input)$/i.test(
-      cleaned
-    )
-  ) {
+  if (words.length > 4) return false;
+  // Must start with a capital letter or known technical token (e.g. mRNA, iOS, pH)
+  if (!/^[A-Z]/.test(cleaned) && !/^(mRNA|tRNA|rRNA|iOS|iPhone|iPad|pH|cDNA|eMMC)\b/.test(cleaned)) {
     return false;
   }
+  // Reject non-technical single lowercase or junk words
+  if (TERM_BAD_START.test(cleaned)) return false;
+  if (TERM_BAD_INTERNAL.test(cleaned)) return false;
+  if (TERM_BAD_END.test(cleaned)) return false;
+  // Reject code/CSS/markup/punctuation noise
+  if (/[<>{}[\]=;$@#%^&*+~`"'\\|!?]/.test(cleaned)) return false;
+  if (/\d{3,}/.test(cleaned)) return false; // pure numeric IDs / ports
+  if (STOP_WORDS.has(cleaned.toLowerCase())) return false;
   return /[a-zA-Z]{2,}/.test(cleaned);
 }
 
@@ -723,7 +797,7 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
     const term = cleanTerm(rawTerm);
     const definition = rawDef.trim().replace(/\s+/g, ' ').replace(/^[—\-:]+\s*/, '');
     if (!isGoodTerm(term)) return;
-    if (definition.length < 18 || definition.length > 280) return;
+    if (definition.length < 12 || definition.length > 280) return;
     if (/\.{4,}/.test(definition)) return; // skip TOC entries
     if (/\b(figure|listing|table)\s+\d+/i.test(term)) return;
     const key = term.toLowerCase();
@@ -754,12 +828,12 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
     if (defs.length >= 18) break;
     const trimmed = line.trim().replace(/^[•\-*]\s*/, '');
     if (isTocLine(trimmed)) continue;
-    const colonMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48}):\s+(.{18,260})$/);
+    const colonMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48}):\s+(.{12,260})$/);
     if (colonMatch) {
       addDef(colonMatch[1], colonMatch[2], trimmed);
       continue;
     }
-    const dashMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48})\s+[—–-]\s+(.{18,260})$/);
+    const dashMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48})\s+[—–-]\s+(.{12,260})$/);
     if (dashMatch) {
       addDef(dashMatch[1], dashMatch[2], trimmed);
     }

@@ -534,9 +534,78 @@ function parseJsonToReadableText(jsonText: string): string {
 }
 
 async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: ExtractedFigure[] }> {
-  const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+  // Convert to HTML first so headings AND table rows stay intact (instead of flattening table cells!)
+  const htmlResult = await mammoth.convertToHtml({ arrayBuffer: buffer });
   const figures = await extractMediaFromZip(buffer, 'word/media/', 'docx');
-  return { text: result.value ?? '', figures };
+
+  if (typeof DOMParser !== 'undefined' && htmlResult.value) {
+    const doc = new DOMParser().parseFromString(htmlResult.value, 'text/html');
+    const blocks: string[] = [];
+
+    const walk = (el: Element) => {
+      const tag = el.tagName.toLowerCase();
+      if (/^h[1-4]$/.test(tag)) {
+        const heading = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (heading) blocks.push(`# ${heading}`);
+        return;
+      }
+      if (tag === 'table') {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        if (rows.length > 0) {
+          const headers = Array.from(rows[0].querySelectorAll('th, td')).map((c) =>
+            (c.textContent || '').replace(/\s+/g, ' ').trim()
+          );
+          const startIdx = rows[0].querySelectorAll('th').length > 0 ? 1 : 0;
+          for (let r = startIdx; r < rows.length; r++) {
+            const cells = Array.from(rows[r].querySelectorAll('td, th')).map((c) =>
+              (c.textContent || '').replace(/\s+/g, ' ').trim()
+            );
+            const nonEmpty = cells.filter(Boolean);
+            if (nonEmpty.length === 0) continue;
+            if (nonEmpty.length === 1) {
+              blocks.push(nonEmpty[0]);
+            } else if (startIdx === 1 && headers.length === cells.length && headers[0]) {
+              const term = cells[0];
+              const details = cells
+                .slice(1)
+                .map((v, idx) => (v ? `${headers[idx + 1] ? headers[idx + 1] + ': ' : ''}${v}` : ''))
+                .filter(Boolean)
+                .join('; ');
+              if (term && details) blocks.push(`${term}: ${details}`);
+              else blocks.push(nonEmpty.join(' — '));
+            } else {
+              blocks.push(`${nonEmpty[0]}: ${nonEmpty.slice(1).join('; ')}`);
+            }
+          }
+        }
+        return;
+      }
+      if (tag === 'ul' || tag === 'ol') {
+        for (const li of Array.from(el.querySelectorAll(':scope > li'))) {
+          const t = (li.textContent || '').replace(/\s+/g, ' ').trim();
+          if (t) blocks.push(`- ${t}`);
+        }
+        return;
+      }
+      if (tag === 'p') {
+        const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) blocks.push(t);
+        return;
+      }
+      for (const child of Array.from(el.children)) {
+        walk(child);
+      }
+    };
+
+    walk(doc.body);
+    const structured = blocks.join('\n\n').trim();
+    if (structured.split(/\s+/).filter(Boolean).length >= 15) {
+      return { text: structured, figures };
+    }
+  }
+
+  const fallback = await mammoth.extractRawText({ arrayBuffer: buffer });
+  return { text: fallback.value ?? '', figures };
 }
 
 async function parsePptx(buffer: ArrayBuffer): Promise<{ text: string; slides: number; figures: ExtractedFigure[] }> {
