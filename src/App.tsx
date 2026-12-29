@@ -567,6 +567,23 @@ export default function App() {
     });
   };
 
+  const getRecentSourceTerms = useCallback(
+    (materialId: string): string[] => {
+      const seen = new Set<string>();
+      const recentActs = db.activities
+        .filter((a) => a.materialId === materialId)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 2);
+      for (const act of recentActs) {
+        for (const it of act.items) {
+          if ('sourceTerm' in it && it.sourceTerm) seen.add(it.sourceTerm);
+        }
+      }
+      return Array.from(seen);
+    },
+    [db.activities]
+  );
+
   const handleCreateActivityFromModal = async (payload: CreateActivityPayload) => {
     setIsCreating(true);
     try {
@@ -589,6 +606,7 @@ export default function App() {
           itemCount: payload.itemCount,
           difficultyFilter: payload.difficultyFilter,
           academicLevel: payload.academicLevel,
+          excludeSourceTerms: getRecentSourceTerms(payload.material.id),
           timerMinutes: payload.timerMinutes,
           title: payload.title,
           origin: 'manual',
@@ -614,6 +632,7 @@ export default function App() {
       type,
       topicIds,
       itemCount: type === 'matching' ? 8 : 10,
+      excludeSourceTerms: getRecentSourceTerms(material.id),
       origin,
       title,
     });

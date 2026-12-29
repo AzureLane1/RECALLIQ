@@ -5,29 +5,29 @@ export const ACADEMIC_LEVEL_META: Record<
   { label: string; shortLabel: string; description: string }
 > = {
   elementary: {
-    label: 'Elementary (Grades 1–6)',
+    label: 'Elementary (Grades 1–6 · DepEd)',
     shortLabel: 'Grade 1–6',
-    description: 'Simple, clear wording with friendly direct questions.',
+    description: 'Clear DepEd-style mastery checks with situational reasoning.',
   },
   high_school: {
-    label: 'High School (Grades 7–12)',
-    shortLabel: 'High School',
-    description: 'Straightforward concept checks and everyday examples.',
+    label: 'Junior High School (Grades 7–10 · DepEd / SciHS)',
+    shortLabel: 'JHS',
+    description: 'Analytical, Science High-style concept distinction and application.',
   },
   college: {
-    label: 'College Introductory (100–200)',
-    shortLabel: 'College',
-    description: 'Analytical, applied, and comparison-focused exam questions.',
+    label: 'College / Board Exam (CHED · UPCAT · PRC)',
+    shortLabel: 'College / PRC',
+    description: 'Rigorous Philippine college & licensure-style BEST/MOST/EXCEPT items.',
   },
   medical_school: {
-    label: 'Medical School / Board Review',
-    shortLabel: 'Med School',
-    description: 'Clinical vignette, pathophysiology, and differential diagnosis stems.',
+    label: 'Medical School (PLE / Shifting Exam)',
+    shortLabel: 'Med School (PLE)',
+    description: 'Situational clinical vignettes, pathophysiology, and differentials.',
   },
   graduate: {
-    label: 'Graduate / Advanced Technical',
+    label: 'Graduate / Advanced Board Review',
     shortLabel: 'Advanced',
-    description: 'Deep mechanism, architecture, and trade-off reasoning questions.',
+    description: 'Deep mechanism, systems design, and multi-factor clinical/technical reasoning.',
   },
 };
 
@@ -41,7 +41,8 @@ const MED_SCHOOL_TERMS = [
   'differential', 'auscultate', 'sinoatrial', 'atrioventricular', 'qrs', 'ecg', 'ekg', 'pda',
   'vsd', 'asd', 'tof', 'rbbb', 'lbbb', 'coarctation', 'postnatal', 'fetal', 'cardiac',
   'clinical', 'diagnosis', 'syndrome', 'lesion', 'pharmacology', 'pathology', 'histology',
-  'anatomy', 'neurology', 'biochemistry', 'pediatrics', 'internal medicine', 'usmle', 'nclex',
+  'anatomy', 'neurology', 'biochemistry', 'pediatrics', 'internal medicine', 'usmle', 'ple',
+  'nclex', 'pnle',
 ];
 
 function countSyllables(word: string): number {
@@ -53,23 +54,20 @@ function countSyllables(word: string): number {
 }
 
 /**
- * Automatically determines the appropriate academic level (Elementary Grade 1–6,
- * High School, College, Medical School / Board Review, or Graduate/Advanced)
- * strictly from the uploaded document's vocabulary, clinical density, and Flesch-Kincaid grade.
+ * Automatically determines the Philippine academic exam level from the uploaded file's
+ * title, explicit grade markers, clinical/board vocabulary density, and reading complexity.
  */
 export function detectAcademicLevel(material: Pick<StudyMaterial, 'title' | 'rawText' | 'topics'>): AcademicLevel {
   const sampleText = `${material.title} ${material.rawText.slice(0, 14000)}`;
   const lower = sampleText.toLowerCase();
 
-  // 1. Check explicit grade indicators in title/opening text
-  if (/\bgrade\s*[1-6]\b|\b(1st|2nd|3rd|4th|5th|6th)\s+grade\b|\belementary\b|\bprimary\s+school\b/i.test(lower)) {
+  if (/\bgrade\s*[1-6]\b|\b(1st|2nd|3rd|4th|5th|6th)\s+grade\b|\belementary\b|\bprimary\s+school\b|\bdeped\s+elem/i.test(lower)) {
     return 'elementary';
   }
-  if (/\bgrade\s*(7|8|9|10|11|12)\b|\b(7th|8th|9th|10th|11th|12th)\s+grade\b|\bhigh\s+school\b|\bap\s+(bio|chem|history|physics)\b/i.test(lower)) {
+  if (/\bgrade\s*(7|8|9|10)\b|\b(7th|8th|9th|10th)\s+grade\b|\bjunior\s+high\b|\bjhs\b|\bhigh\s+school\b|\bsci\s*hs\b|\bncae\b/i.test(lower)) {
     return 'high_school';
   }
 
-  // 2. Check medical / clinical board reviewer density
   let medHits = 0;
   for (const term of MED_SCHOOL_TERMS) {
     if (lower.includes(term)) medHits += 1;
@@ -78,7 +76,6 @@ export function detectAcademicLevel(material: Pick<StudyMaterial, 'title' | 'raw
     return 'medical_school';
   }
 
-  // 3. Compute Flesch-Kincaid Grade Level on clean prose sentences
   const sentences = sampleText
     .replace(/\n+/g, '. ')
     .split(/[.!?]+/)
@@ -96,8 +93,6 @@ export function detectAcademicLevel(material: Pick<StudyMaterial, 'title' | 'raw
   const wordsPerSent = words.length / Math.max(1, sentences.length);
   const sylPerWord = syllables / Math.max(1, words.length);
   const fkGrade = 0.39 * wordsPerSent + 11.8 * sylPerWord - 15.59;
-
-  // Also check share of advanced multisyllabic words (>= 3 syllables)
   const complexRatio = words.filter((w) => countSyllables(w) >= 3).length / words.length;
 
   if (fkGrade <= 6.2 && complexRatio < 0.14) return 'elementary';

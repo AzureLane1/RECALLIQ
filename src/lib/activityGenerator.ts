@@ -207,7 +207,7 @@ function isNaturalDefinition(d: DefinitionPair): boolean {
   return true;
 }
 
-type DefGrammar = 'cause' | 'verb' | 'adj' | 'noun';
+type DefGrammar = 'cause' | 'verb' | 'adj' | 'clause' | 'noun';
 
 function classifyDefinitionGrammar(body: string): DefGrammar {
   const t = body.trim();
@@ -217,9 +217,13 @@ function classifyDefinitionGrammar(body: string): DefGrammar {
   if (/^(categorized|used|designed|intended|built|stored|defined|useful|essential|responsible|available|helpful|ideal|suited|located|placed|configured)\b/i.test(t)) {
     return 'adj';
   }
-  // Third-person singular or imperative action verbs starting a definition
-  if (/^(produces|synthesizes|generates|stores|contains|breaks|converts|uses|modifies|unwinds|copies|oxidizes|builds|moves|divides|executes|selects?|assigns|maps|regulates|controls|coordinates|prevents|enables|allows|provides|creates|sends|receives|measures|captures?|transmits|schedules|interrupts|eliminates|improves|lowers|accelerates|separates|absorbs|fixes|pumps|collects|monitors|tracks|processes|protects|supports|handles|runs|operates|lets|helps)\b/i.test(t)) {
+  // Action verbs (both singular 3rd-person and plural/base verbs common in Grade 4 / school notes)
+  if (/^(produces?|synthesizes?|generates?|stores?|contains?|breaks?|converts?|uses?|modifies|modify|unwinds?|copies|copy|oxidizes?|builds?|moves?|divides?|executes?|selects?|assigns?|maps?|regulates?|controls?|coordinates?|prevents?|enables?|allows?|provides?|creates?|sends?|receives?|measures?|captures?|transmits?|schedules?|interrupts?|eliminates?|improves?|lowers?|accelerates?|separates?|absorbs?|fixes|fix|pumps?|collects?|monitors?|tracks?|processes|process|protects?|supports?|handles?|runs?|operates?|lets?|helps?|carries|carry|makes?|grows?|keeps?|holds?|gives?|takes?|forms?|causes?|works?|anchors?|feeds?|fights?|digests?|filters?)\b/i.test(t)) {
     return 'verb';
+  }
+  // Full independent clause (e.g. "plants use warm light...", "they stay in the soil...")
+  if (/^(plants|animals|humans|cells|it|they|this|these|there|you|we|the\s+[a-z]+\s+(is|are|was|were|uses|has|have|makes|keeps|helps|runs|moves|carries|sends|absorbs|produces))\b/i.test(t)) {
+    return 'clause';
   }
   return 'noun';
 }
@@ -363,6 +367,74 @@ function scenarioLead(domain: AcademicDomain, subjectLabel: string): string {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function pickOne<T>(list: T[]): T {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+/**
+ * Shuffles items within each topic, shuffles topic order, and interleaves round-robin
+ * so quizzes/flashcards NEVER start sequentially at Topic 1 and always cover random chapters.
+ * Also pushes recently asked `excludeKeys` to the back so new activities feel fresh!
+ */
+function sampleRandomAcrossTopics<T extends { topic: DetectedTopic }>(
+  entries: T[],
+  getKey: (e: T) => string,
+  excludeKeys?: Set<string>
+): T[] {
+  const fresh = excludeKeys?.size
+    ? entries.filter((e) => !excludeKeys.has(getKey(e).toLowerCase()))
+    : entries;
+  const seen = excludeKeys?.size
+    ? entries.filter((e) => excludeKeys.has(getKey(e).toLowerCase()))
+    : [];
+
+  const interleave = (group: T[]): T[] => {
+    const byTopic = new Map<string, T[]>();
+    for (const item of group) {
+      const tid = item.topic.id;
+      const arr = byTopic.get(tid) ?? [];
+      arr.push(item);
+      byTopic.set(tid, arr);
+    }
+    const buckets = shuffle(Array.from(byTopic.values()).map((b) => shuffle(b)));
+    const result: T[] = [];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const bucket of buckets) {
+        const next = bucket.pop();
+        if (next) {
+          result.push(next);
+          added = true;
+        }
+      }
+    }
+    return result;
+  };
+
+  return [...interleave(fresh), ...interleave(seen)];
+}
+
+// Realistic Philippine clinical vignette openers for Med School (PLE / Shifting Exam) style
+function pickMedVignetteOpener(body: string): string {
+  const isPediatric = /\b(fetal|postnatal|infant|child|congenital|ductus|primum|secundum|cyanotic|acyanotic|pda|vsd|asd|tof|tetralogy|hypoplastic)\b/i.test(body);
+  if (isPediatric) {
+    return pickOne([
+      'A 6-month-old infant is brought to the pediatrics outpatient clinic for evaluation',
+      'A 2-year-old child is examined at a pediatric clinic for a routine cardiac workup',
+      'A newborn admitted to the nursery undergoes evaluation',
+      'A 4-year-old patient seen during pediatric rounds is evaluated',
+    ]);
+  }
+  return pickOne([
+    'A 54-year-old male is brought to the emergency department for evaluation',
+    'A 42-year-old female is seen at the internal medicine OPD for evaluation',
+    'A 63-year-old patient admitted to the ward is examined during rounds',
+    'A 29-year-old patient presents to the clinic and is assessed on physical exam',
+    'A 48-year-old male is evaluated at a tertiary hospital in Manila',
+  ]);
+}
+
 function formatQuizStem(
   level: AcademicLevel,
   style: number,
@@ -373,145 +445,209 @@ function formatQuizStem(
   siblingTerm?: string
 ): { prompt: string; askMode: 'term' | 'definition' } {
   const grammar = classifyDefinitionGrammar(body);
-
-  // Convert bare imperative verbs inside stems ("capture solar energy..." -> "captures solar energy...")
+  // Normalize bare imperative/plural verbs for singular "Which X ___?" stems
   const safeVerbBody = body
     .replace(/^capture\b/i, 'captures')
-    .replace(/^select\b/i, 'selects');
+    .replace(/^select\b/i, 'selects')
+    .replace(/^grow\b/i, 'grows')
+    .replace(/^absorb\b/i, 'absorbs')
+    .replace(/^carry\b/i, 'carries')
+    .replace(/^make\b/i, 'makes')
+    .replace(/^help\b/i, 'helps')
+    .replace(/^store\b/i, 'stores')
+    .replace(/^break\b/i, 'breaks')
+    .replace(/^produce\b/i, 'produces')
+    .replace(/^convert\b/i, 'converts')
+    .replace(/^anchor\b/i, 'anchors')
+    .replace(/^keep\b/i, 'keeps')
+    .replace(/^hold\b/i, 'holds')
+    .replace(/^use\b/i, 'uses');
 
   if (level === 'elementary') {
-    if (style === 0 || style === 2) {
-      if (grammar === 'verb') {
-        return { prompt: `Which one ${safeVerbBody}?`, askMode: 'term' };
-      }
-      if (grammar === 'cause') {
-        return { prompt: `What happens ${body}?`, askMode: 'term' };
-      }
-      return { prompt: `Which word matches this meaning: ${body}?`, askMode: 'term' };
+    if (style === 0) {
+      if (grammar === 'verb') return { prompt: `Which part or thing ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which result happens ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which answer goes with this clue: ${body}?`, askMode: 'term' };
+      return { prompt: `Read carefully: which word refers to ${body}?`, askMode: 'term' };
     }
-    if (style === 1) return { prompt: `What does ${term} mean?`, askMode: 'definition' };
-    return { prompt: `Which choice best describes ${term}?`, askMode: 'definition' };
+    if (style === 1) {
+      return {
+        prompt: pickOne([
+          `Which statement correctly explains ${term}?`,
+          `What is the main role of ${term}?`,
+        ]),
+        askMode: 'definition',
+      };
+    }
+    if (style === 2) {
+      if (grammar === 'verb') return { prompt: `A student wants to identify what ${safeVerbBody}. Which answer is right?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which condition or effect is ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `A teacher shares this clue: "${capitalizeFirst(body)}." Which word matches it?`, askMode: 'term' };
+      return { prompt: `In class, a student describes ${body}. What is the student talking about?`, askMode: 'term' };
+    }
+    return {
+      prompt: siblingTerm
+        ? `Which choice correctly describes ${term} rather than ${siblingTerm}?`
+        : `Which choice best tells about ${term}?`,
+      askMode: 'definition',
+    };
   }
 
   if (level === 'high_school') {
-    if (style === 0 || style === 2) {
-      if (grammar === 'verb') {
-        return { prompt: `Which term or structure ${safeVerbBody}?`, askMode: 'term' };
-      }
-      if (grammar === 'cause') {
-        return { prompt: `Which outcome is ${body}?`, askMode: 'term' };
-      }
-      return { prompt: `Which concept refers to ${body}?`, askMode: 'term' };
+    if (style === 0) {
+      if (grammar === 'verb') return { prompt: `Which structure, term, or process ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which option is BEST described as ${body}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which outcome occurs ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which concept matches this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+      return { prompt: `Which concept is BEST described as ${body}?`, askMode: 'term' };
     }
-    if (style === 1) return { prompt: `What is the main function or meaning of ${term}?`, askMode: 'definition' };
+    if (style === 1) {
+      return {
+        prompt: pickOne([
+          `Which statement BEST explains ${term}?`,
+          `What is the primary function or significance of ${term}?`,
+        ]),
+        askMode: 'definition',
+      };
+    }
+    if (style === 2) {
+      if (grammar === 'verb') return { prompt: `During a science or class activity, students need to name what ${safeVerbBody}. Which answer is correct?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which of the following is ${body}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `A class problem presents an effect ${body}. Which term identifies it?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which term BEST fits this description: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+      return { prompt: `A teacher gives a situation involving ${body}. Which concept applies BEST?`, askMode: 'term' };
+    }
     return {
       prompt: siblingTerm
-        ? `How is ${term} different from ${siblingTerm}?`
-        : `Which statement best describes ${term}?`,
+        ? `How is ${term} MOST accurately distinguished from ${siblingTerm}?`
+        : `Which statement MOST accurately describes ${term}?`,
       askMode: 'definition',
     };
   }
 
   if (level === 'medical_school') {
+    const vignette = pickMedVignetteOpener(body + ' ' + term);
     if (style === 0) {
       if (grammar === 'cause') {
         return {
-          prompt: `Which clinical finding is ${body}?`,
+          prompt: `${vignette}. Evaluation points to pathophysiology ${body}. Which clinical finding or diagnosis is MOST likely?`,
           askMode: 'term',
         };
       }
       if (grammar === 'verb') {
         return {
-          prompt: `Which structure or mechanism ${safeVerbBody}?`,
+          prompt: `${vignette}. Pathophysiologic analysis points to a mechanism that ${safeVerbBody}. Which entity is MOST likely involved?`,
+          askMode: 'term',
+        };
+      }
+      if (grammar === 'clause') {
+        return {
+          prompt: `${vignette}. Clinical notes state: "${capitalizeFirst(body)}." Which diagnosis or concept is MOST consistent?`,
           askMode: 'term',
         };
       }
       return {
-        prompt: `Which clinical concept or structure represents ${body}?`,
+        prompt: `${vignette}. Physical examination and history reveal ${body}. What is the MOST likely identification?`,
         askMode: 'term',
       };
     }
     if (style === 1) {
       return {
-        prompt: `Which mechanism or classic finding is most closely associated with ${term}?`,
+        prompt: pickOne([
+          `A patient is assessed for suspected ${term}. Which underlying mechanism or classic finding is MOST expected?`,
+          `In a patient presenting with ${term}, which pathophysiologic mechanism or hallmark finding BEST explains the presentation?`,
+        ]),
         askMode: 'definition',
       };
     }
     if (style === 2) {
       if (grammar === 'cause') {
         return {
-          prompt: `During a physical exam, a clinician suspects a mechanism ${body}. Which finding aligns best with this pathophysiology?`,
+          prompt: `During ward rounds, an attending notes a clinical finding ${body}. Which identification is MOST consistent with this pathophysiology?`,
           askMode: 'term',
         };
       }
       if (grammar === 'verb') {
         return {
-          prompt: `Which structure, enzyme, or process ${safeVerbBody}?`,
+          prompt: `Which anatomic structure, enzyme, or mechanism ${safeVerbBody}?`,
+          askMode: 'term',
+        };
+      }
+      if (grammar === 'clause') {
+        return {
+          prompt: `During rounds, a case highlights the following: "${capitalizeFirst(body)}." Which concept BEST applies?`,
           askMode: 'term',
         };
       }
       return {
-        prompt: `On clinical evaluation, a patient exhibits ${body}. Which term best identifies this finding?`,
+        prompt: `${vignette}, with assessment pointing to ${body}. Which clinical concept BEST accounts for this case?`,
         askMode: 'term',
       };
     }
     return {
       prompt: siblingTerm
-        ? `When distinguishing ${term} from ${siblingTerm}, which feature specifically points to ${term}?`
-        : `Which statement most accurately characterizes ${term}?`,
+        ? `${vignette}. Your team is narrowing the differential diagnosis between ${term} and ${siblingTerm}. Which finding MOST specifically favors ${term}?`
+        : `On a clinical shifting exam, which statement MOST accurately characterizes ${term}?`,
       askMode: 'definition',
     };
   }
 
   if (level === 'graduate') {
     if (style === 0 || style === 2) {
-      if (grammar === 'verb') return { prompt: `Which component or mechanism ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which component, mechanism, or layer ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which design element or concept is MOST accurately described as ${body}?`, askMode: 'term' };
       if (grammar === 'cause') return { prompt: `Which phenomenon occurs ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which concept aligns with this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
       const lead = scenarioLead(domain, subj);
-      return { prompt: `${lead} ${body}. Which concept governs this behavior?`, askMode: 'term' };
+      return { prompt: `${lead} ${body}. Which underlying principle governs this behavior?`, askMode: 'term' };
     }
-    if (style === 1) return { prompt: `Which statement most precisely describes ${term}?`, askMode: 'definition' };
+    if (style === 1) return { prompt: `Which statement MOST rigorously characterizes ${term}?`, askMode: 'definition' };
     return {
       prompt: siblingTerm
-        ? `Compared with ${siblingTerm}, which property uniquely distinguishes ${term}?`
-        : `Which explanation best captures the role of ${term}?`,
+        ? `When contrasting ${term} with ${siblingTerm}, which property uniquely distinguishes ${term}?`
+        : `Which explanation BEST captures the primary role and constraint of ${term}?`,
       askMode: 'definition',
     };
   }
 
-  // Default: College Introductory (100–200)
+  // College / PRC Board-Exam style (PH rigorous standard)
   if (style === 0) {
-    if (grammar === 'verb') return { prompt: `Which structure or process ${safeVerbBody}?`, askMode: 'term' };
-    if (grammar === 'adj') return { prompt: `Which option is ${body}?`, askMode: 'term' };
-    if (grammar === 'cause') return { prompt: `Which phenomenon is ${body}?`, askMode: 'term' };
-    return { prompt: `Which concept refers to ${body}?`, askMode: 'term' };
+    if (grammar === 'verb') return { prompt: `Which structure, component, or process ${safeVerbBody}?`, askMode: 'term' };
+    if (grammar === 'adj') return { prompt: `Which of the following is BEST characterized as ${body}?`, askMode: 'term' };
+    if (grammar === 'cause') return { prompt: `Which phenomenon occurs ${body}?`, askMode: 'term' };
+    if (grammar === 'clause') return { prompt: `Which concept corresponds to this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+    return { prompt: `Which concept is MOST accurately described as ${body}?`, askMode: 'term' };
   }
   if (style === 1) {
-    const stems = [
-      `What is the primary role or characteristic of ${term}?`,
-      `Which statement accurately describes ${term}?`,
-      `How is ${term} best characterized?`,
-    ];
-    return { prompt: stems[Math.floor(Math.random() * stems.length)], askMode: 'definition' };
+    return {
+      prompt: pickOne([
+        `Which statement BEST characterizes ${term}?`,
+        `What is the primary role or defining feature of ${term}?`,
+        `Which option MOST accurately describes ${term}?`,
+      ]),
+      askMode: 'definition',
+    };
   }
   if (style === 2) {
-    // Only use noun-phrase scenario leads when body IS a noun phrase!
     if (grammar === 'verb') {
-      return { prompt: `Which component or process ${safeVerbBody}?`, askMode: 'term' };
+      return { prompt: `In a practical problem involving ${subj}, which component or process ${safeVerbBody}?`, askMode: 'term' };
     }
     if (grammar === 'adj') {
       return { prompt: `Which tool, component, or concept is ${body}?`, askMode: 'term' };
     }
     if (grammar === 'cause') {
-      return { prompt: `Which outcome or finding is most directly ${body}?`, askMode: 'term' };
+      return { prompt: `In an applied scenario, an effect occurs ${body}. Which outcome is MOST expected?`, askMode: 'term' };
+    }
+    if (grammar === 'clause') {
+      return { prompt: `Which concept BEST matches this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
     }
     const lead = scenarioLead(domain, subj);
-    return { prompt: `${lead} ${body}. Which concept applies here?`, askMode: 'term' };
+    return { prompt: `${lead} ${body}. Which concept BEST applies to this situation?`, askMode: 'term' };
   }
   return {
     prompt: siblingTerm
-      ? `Compared with ${siblingTerm}, which description specifically applies to ${term}?`
-      : `Which description most precisely identifies ${term} within ${subj}?`,
+      ? `Compared with ${siblingTerm}, which description MOST specifically applies to ${term}?`
+      : `Which description MOST precisely distinguishes ${term} within ${subj}?`,
     askMode: 'definition',
   };
 }
@@ -521,9 +657,12 @@ function buildQuizItems(
   allMaterialTopics: DetectedTopic[],
   difficultyFilter: Difficulty | 'all',
   limit: number,
-  level: AcademicLevel
+  level: AcademicLevel,
+  excludeSourceTerms?: Set<string>
 ): QuizQuestion[] {
-  const pool = getAllDefs(topics);
+  const rawPool = getAllDefs(topics);
+  // Randomize topics AND items BEFORE picking so quizzes NEVER start at Topic 1!
+  const pool = sampleRandomAcrossTopics(rawPool, (e) => e.def.term, excludeSourceTerms);
   const distractorPool = getAllDefs(allMaterialTopics);
   const fallbackTerms = Array.from(new Set(allMaterialTopics.flatMap((t) => t.keywords)));
   const domain = detectDomain(allMaterialTopics);
@@ -537,13 +676,15 @@ function buildQuizItems(
 
     const subj = cleanChapterLabel(topic.title);
     const body = lowerFirst(cleanDefinitionBody(def.definition));
-    const sibling = distractorPool.find(
+    const siblings = distractorPool.filter(
       (p) =>
         p.def.id !== def.id &&
         p.topic.id === topic.id &&
         p.def.term.toLowerCase() !== def.term.toLowerCase()
     );
-    const style = i % 4;
+    const sibling = siblings.length > 0 ? pickOne(siblings) : undefined;
+    // Randomize Bloom question angle on EVERY generation (never locked to i % 4)
+    const style = Math.floor(Math.random() * 4);
     const { prompt, askMode } = formatQuizStem(
       level,
       style,
@@ -653,15 +794,24 @@ function buildQuizItems(
     );
   });
 
-  return shuffle(verified).slice(0, limit);
+  // Keep fresh (unseen) items prioritized strictly ahead of previously asked items!
+  const freshVerified = excludeSourceTerms?.size
+    ? verified.filter((q) => !excludeSourceTerms.has((q.sourceTerm || '').toLowerCase()))
+    : verified;
+  const seenVerified = excludeSourceTerms?.size
+    ? verified.filter((q) => excludeSourceTerms.has((q.sourceTerm || '').toLowerCase()))
+    : [];
+
+  return [...shuffle(freshVerified), ...shuffle(seenVerified)].slice(0, limit);
 }
 
 function buildFlashcardItems(
   topics: DetectedTopic[],
   difficultyFilter: Difficulty | 'all',
-  limit: number
+  limit: number,
+  excludeSourceTerms?: Set<string>
 ): FlashcardItem[] {
-  const pool = getAllDefs(topics);
+  const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const items: FlashcardItem[] = [];
 
   for (const { def, topic } of pool) {
@@ -687,8 +837,8 @@ function buildFlashcardItems(
   }
 
   if (items.length < limit) {
-    for (const topic of topics) {
-      for (const fact of topic.facts) {
+    for (const topic of shuffle(topics)) {
+      for (const fact of shuffle(topic.facts)) {
         if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
         items.push({
           id: uid('fc'),
@@ -711,53 +861,68 @@ function buildFlashcardItems(
 function buildTrueFalseItems(
   topics: DetectedTopic[],
   allMaterialTopics: DetectedTopic[],
-  limit: number
+  limit: number,
+  excludeSourceTerms?: Set<string>
 ): TrueFalseItem[] {
-  const pool = getAllDefs(topics);
+  const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const globalPool = getAllDefs(allMaterialTopics);
   const items: TrueFalseItem[] = [];
 
-  pool.forEach(({ def, topic }, idx) => {
-    const makeFalse = idx % 2 === 1 && globalPool.length >= 2;
+  pool.forEach(({ def, topic }) => {
+    const makeFalse = Math.random() < 0.5 && globalPool.length >= 2;
     const sameTopicOthers = globalPool.filter(
       (g) => g.def.id !== def.id && g.topic.id === topic.id
     );
     const candidates = sameTopicOthers.length > 0 ? sameTopicOthers : globalPool.filter((g) => g.def.id !== def.id);
 
     if (makeFalse && candidates.length > 0) {
-      const swapped = candidates[Math.floor(Math.random() * candidates.length)].def;
+      const swapped = pickOne(candidates).def;
       const swappedBody = lowerFirst(cleanDefinitionBody(swapped.definition));
+      const grammar = classifyDefinitionGrammar(swappedBody);
+      const statement =
+        grammar === 'verb'
+          ? `${def.term} ${swappedBody.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
+          : grammar === 'cause'
+            ? `${def.term} is ${swappedBody}.`
+            : `${def.term} refers to ${swappedBody}.`;
       items.push({
         id: uid('tf'),
         kind: 'true_false',
         topicId: topic.id,
         topicTitle: topic.title,
         difficulty: def.difficulty,
-        statement: `${def.term} is primarily responsible for ${swappedBody}.`,
+        statement,
         isTrue: false,
         explanation: `That describes ${swapped.term}, not ${def.term}.`,
-        correction: `${def.term}: ${def.definition}`,
+        correction: `${def.term}: ${formatDisplayOption(def.definition, 'definition')}`,
         sourceTerm: def.term,
       });
     } else {
       const body = lowerFirst(cleanDefinitionBody(def.definition));
+      const grammar = classifyDefinitionGrammar(body);
+      const statement =
+        grammar === 'verb'
+          ? `${def.term} ${body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
+          : grammar === 'cause'
+            ? `${def.term} is ${body}.`
+            : `${def.term} refers to ${body}.`;
       items.push({
         id: uid('tf'),
         kind: 'true_false',
         topicId: topic.id,
         topicTitle: topic.title,
         difficulty: def.difficulty,
-        statement: `${def.term} ${/^(a|an|the)\b/i.test(body) ? 'refers to' : 'is characterized by'} ${body}.`,
+        statement,
         isTrue: true,
-        explanation: `Correct. ${def.term}: ${def.definition}`,
+        explanation: `Correct. ${def.term}: ${formatDisplayOption(def.definition, 'definition')}`,
         sourceTerm: def.term,
       });
     }
   });
 
   if (items.length < limit) {
-    for (const topic of topics) {
-      for (const fact of topic.facts) {
+    for (const topic of shuffle(topics)) {
+      for (const fact of shuffle(topic.facts)) {
         if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
         items.push({
           id: uid('tf'),
@@ -777,34 +942,45 @@ function buildTrueFalseItems(
   return shuffle(items).slice(0, limit);
 }
 
-function buildFillBlankItems(topics: DetectedTopic[], limit: number): FillBlankItem[] {
-  const pool = getAllDefs(topics);
+function buildFillBlankItems(
+  topics: DetectedTopic[],
+  limit: number,
+  excludeSourceTerms?: Set<string>
+): FillBlankItem[] {
+  const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const items: FillBlankItem[] = [];
 
   for (const { def, topic } of pool) {
     const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(def.definition)));
+    const grammar = classifyDefinitionGrammar(body);
     const wordHint = def.term
       .split(/\s+/)
       .map((w) => `${w[0]}${'_'.repeat(Math.max(1, w.length - 1))}`)
       .join(' ');
+    const sentenceWithBlank =
+      grammar === 'verb'
+        ? `________ ${body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects')}.`
+        : grammar === 'cause'
+          ? `________ is ${body}.`
+          : `The term ________ refers to ${body}.`;
     items.push({
       id: uid('fb'),
       kind: 'fill_blank',
       topicId: topic.id,
       topicTitle: topic.title,
       difficulty: def.difficulty,
-      sentenceWithBlank: `The term ________ describes ${body}.`,
+      sentenceWithBlank,
       answer: def.term,
       acceptableAnswers: [def.term.toLowerCase()],
       hint: `Hint: ${wordHint} (${cleanChapterLabel(topic.title)})`,
-      explanation: `${def.term}: ${def.definition}`,
+      explanation: `${def.term}: ${formatDisplayOption(def.definition, 'definition')}`,
       sourceTerm: def.term,
     });
   }
 
   if (items.length < limit) {
-    for (const topic of topics) {
-      for (const fact of topic.facts) {
+    for (const topic of shuffle(topics)) {
+      for (const fact of shuffle(topic.facts)) {
         if (!fact.keyTerm || fact.keyTerm.length < 3) continue;
         if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
         const re = new RegExp(`\\b${escapeRegExp(fact.keyTerm)}\\b`, 'i');
@@ -831,8 +1007,12 @@ function buildFillBlankItems(topics: DetectedTopic[], limit: number): FillBlankI
   return shuffle(items).slice(0, limit);
 }
 
-function buildMatchingItems(topics: DetectedTopic[], limit: number): MatchingItem[] {
-  const pool = getAllDefs(topics);
+function buildMatchingItems(
+  topics: DetectedTopic[],
+  limit: number,
+  excludeSourceTerms?: Set<string>
+): MatchingItem[] {
+  const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const clamped = Math.min(limit, 12);
   const items: MatchingItem[] = pool.map(({ def, topic }) => ({
     id: uid('mt'),
@@ -841,7 +1021,7 @@ function buildMatchingItems(topics: DetectedTopic[], limit: number): MatchingIte
     topicTitle: topic.title,
     difficulty: def.difficulty,
     term: def.term,
-    definition: def.definition,
+    definition: formatDisplayOption(def.definition, 'definition'),
     sourceTerm: def.term,
   }));
   return shuffle(items).slice(0, Math.max(4, clamped));
@@ -866,14 +1046,18 @@ function extractImportantWords(sentence: string, exclude: string): string[] {
   ).slice(0, 6);
 }
 
-function buildShortAnswerItems(topics: DetectedTopic[], limit: number): ShortAnswerItem[] {
-  const pool = getAllDefs(topics);
-  const items: ShortAnswerItem[] = pool.map(({ def, topic }, i) => {
+function buildShortAnswerItems(
+  topics: DetectedTopic[],
+  limit: number,
+  excludeSourceTerms?: Set<string>
+): ShortAnswerItem[] {
+  const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
+  const items: ShortAnswerItem[] = pool.map(({ def, topic }) => {
     const subj = cleanChapterLabel(topic.title);
     const prompts = [
       `Briefly explain what ${def.term} is and how it works in ${subj}.`,
-      `In one or two sentences, describe the function of ${def.term}.`,
-      `How would you explain ${def.term} to a classmate studying ${subj}?`,
+      `In one or two concise sentences, explain the significance of ${def.term}.`,
+      `How would you distinguish ${def.term} during an oral or written exam in ${subj}?`,
     ];
     return {
       id: uid('sa'),
@@ -881,10 +1065,10 @@ function buildShortAnswerItems(topics: DetectedTopic[], limit: number): ShortAns
       topicId: topic.id,
       topicTitle: topic.title,
       difficulty: def.difficulty,
-      prompt: prompts[i % prompts.length],
-      referenceAnswer: def.definition,
+      prompt: pickOne(prompts),
+      referenceAnswer: formatDisplayOption(def.definition, 'definition'),
       requiredKeywords: extractImportantWords(def.definition, def.term),
-      explanation: `${def.term}: ${def.definition}`,
+      explanation: `${def.term}: ${formatDisplayOption(def.definition, 'definition')}`,
       sourceTerm: def.term,
     };
   });
@@ -913,6 +1097,7 @@ export interface GenerateActivityOptions {
   itemCount?: number;
   difficultyFilter?: Difficulty | 'all';
   academicLevel?: AcademicLevel;
+  excludeSourceTerms?: string[];
   timerMinutes?: number;
   title?: string;
   origin?: ActivitySet['origin'];
@@ -931,6 +1116,10 @@ export function generateActivitySet(opts: GenerateActivityOptions): ActivitySet 
   const resolvedLevel: AcademicLevel =
     opts.academicLevel ?? material.academicLevel ?? detectAcademicLevel(material);
 
+  const excludeSet = opts.excludeSourceTerms?.length
+    ? new Set(opts.excludeSourceTerms.map((t) => t.toLowerCase()))
+    : undefined;
+
   const selectedTopics =
     opts.topicIds && opts.topicIds.length > 0
       ? material.topics.filter((t) => opts.topicIds!.includes(t.id))
@@ -939,17 +1128,17 @@ export function generateActivitySet(opts: GenerateActivityOptions): ActivitySet 
 
   let items: ActivityItem[] = [];
   if (type === 'quiz') {
-    items = buildQuizItems(activeTopics, material.topics, difficultyFilter, itemCount, resolvedLevel);
+    items = buildQuizItems(activeTopics, material.topics, difficultyFilter, itemCount, resolvedLevel, excludeSet);
   } else if (type === 'flashcards') {
-    items = buildFlashcardItems(activeTopics, difficultyFilter, itemCount);
+    items = buildFlashcardItems(activeTopics, difficultyFilter, itemCount, excludeSet);
   } else if (type === 'true_false') {
-    items = buildTrueFalseItems(activeTopics, material.topics, itemCount);
+    items = buildTrueFalseItems(activeTopics, material.topics, itemCount, excludeSet);
   } else if (type === 'fill_blank') {
-    items = buildFillBlankItems(activeTopics, itemCount);
+    items = buildFillBlankItems(activeTopics, itemCount, excludeSet);
   } else if (type === 'matching') {
-    items = buildMatchingItems(activeTopics, itemCount);
+    items = buildMatchingItems(activeTopics, itemCount, excludeSet);
   } else if (type === 'short_answer') {
-    items = buildShortAnswerItems(activeTopics, itemCount);
+    items = buildShortAnswerItems(activeTopics, itemCount, excludeSet);
   } else if (type === 'study_guide') {
     items = buildStudyGuideItems(activeTopics);
   }
@@ -1041,7 +1230,8 @@ export async function tryGenerateAIEnhancedQuiz(
   }
 
   const selectedTopics = material.topics.filter((t) => topicIds.includes(t.id));
-  const active = selectedTopics.length > 0 ? selectedTopics : material.topics;
+  // Shuffle topics randomly so LLM questions don't always start sequentially at Chapter 1
+  const active = shuffle(selectedTopics.length > 0 ? selectedTopics : material.topics);
   const level: AcademicLevel =
     academicLevel ?? material.academicLevel ?? detectAcademicLevel(material);
   const levelMeta = ACADEMIC_LEVEL_META[level];
@@ -1049,19 +1239,29 @@ export async function tryGenerateAIEnhancedQuiz(
   const excerpt = active
     .map((t) => `## ${t.title} [id:${t.id}]\n${t.content.slice(0, 1400)}`)
     .join('\n\n')
-    .slice(0, 9000);
+    .slice(0, 9500);
 
-  const prompt = `You are an experienced educator writing an exam calibrated EXACTLY to: ${levelMeta.label} (${levelMeta.description}) for a ${domain} subject.
-Generate ${itemCount} natural, human-written multiple choice questions based on the concepts below.
+  const phRubric =
+    level === 'medical_school'
+      ? 'Philippine Medical School / Physician Licensure Examination (PLE) standard: write realistic SITUATIONAL CLINICAL VIGNETTES (patient age, sex, setting such as OPD/ER/pediatric clinic/ward, chief complaint, PE or ECG/auscultation findings) asking for the MOST likely diagnosis, underlying pathophysiology, or differential feature.'
+      : level === 'elementary'
+        ? 'Philippine DepEd Elementary (Grades 1–6) standard: clear, grammatically flawless, moderately challenging comprehension and simple everyday situational questions.'
+        : level === 'high_school'
+          ? 'Philippine Junior High School (DepEd / Science High School) standard: analytical, situational, and concept-distinction questions.'
+          : 'Philippine College / CHED / UPCAT / PRC Board Exam standard: rigorous, higher-order, situational and BEST/MOST discrimination questions — noticeably more challenging than basic US recall tests.';
+
+  const prompt = `You are a senior Philippine educator writing a rigorous exam calibrated to: ${levelMeta.label}.
+${phRubric}
+Subject domain: ${domain}. Generate ${itemCount} FRESH, grammatically flawless multiple choice questions sampled RANDOMLY across all provided topics (do NOT go sequentially starting from the 1st topic).
 
 STRICT RULES:
-- Match vocabulary, sentence length, and reasoning depth STRICTLY to ${levelMeta.label} (e.g., Grade 4 uses simple, clear, friendly sentences; Medical School uses USMLE/board-style clinical vignettes and pathophysiology!).
+- Use natural, publication-grade English grammar on every stem, option, and explanation.
 - NEVER write fill-in-the-blank ("________") questions inside Multiple Choice.
-- NEVER write phrases like "from your notes", "in the text", "according to the passage", "according to the document", or "from the uploaded file". Write standalone exam questions!
-- All 4 options must be plausible, similar in length, and free of obvious giveaways.
-- Explanations must be direct and factual (1-2 sentences, no filler).
-- Return ONLY a valid JSON array with objects:
-{"topicId":"...","prompt":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"...","difficulty":"foundational|core|challenge","sourceTerm":"..."}
+- NEVER write phrases like "from your notes", "in the text", "according to the passage", "according to the document", or "from the uploaded file".
+- All 4 options must be plausible, similar in length, distinct (no near-duplicates), and free of obvious giveaways.
+- Explanations must be direct and factual (1–2 sentences, zero filler).
+- Return ONLY a valid JSON array:
+[{"topicId":"...","prompt":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"...","difficulty":"foundational|core|challenge","sourceTerm":"..."}]
 
 CONCEPT MATERIAL:
 ${excerpt}`;
