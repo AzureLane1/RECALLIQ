@@ -755,39 +755,83 @@ function estimateDifficulty(text: string): Difficulty {
   return 'foundational';
 }
 
-const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false|details|detail|description|overview|summary|result|results|output|input)\b/i;
+const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false|details|detail|description|overview|summary|result|results|output|input|code|understanding|initiating|continue|whenever|schedule|view|specify|disorder|condition|disease|problem|issue|item|thing|stuff|not|never|always|already|almost|often|usually|changes|change|update|updates|next|previous|below|above)\b/i;
 
-const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to)\b/i;
+const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to|in this|this section|same as|listing|figure|chapter|action|reminding)\b/i;
 
-const TERM_BAD_END = /\b(is|are|was|were|be|been|to|of|in|on|at|by|for|with|from|the|a|an|and|or|but|as|that|this|these|those|it|its|if|then|than|not|no)$/i;
+const TERM_BAD_END = /\b(is|are|was|were|be|been|to|of|in|on|at|by|for|with|from|the|a|an|and|or|but|as|that|this|these|those|it|its|if|then|than|not|no|unless|until|every|each|data|section|process|code)$/i;
+
+function dedupeRepeatedWords(phrase: string): string {
+  const words = phrase.trim().split(/\s+/);
+  // Collapse exact consecutive duplicates: "MQTT MQTT" -> "MQTT"
+  const noAdj = words.filter((w, i) => i === 0 || w.toLowerCase() !== words[i - 1].toLowerCase());
+  // Collapse trailing repeat of first word: "Effektif Workflow Effektif" -> "Effektif Workflow"
+  if (noAdj.length >= 3 && noAdj[noAdj.length - 1].toLowerCase() === noAdj[0].toLowerCase()) {
+    noAdj.pop();
+  }
+  return noAdj.join(' ');
+}
+
+function fixPdfLineWrapArtifacts(text: string): string {
+  return text
+    .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2') // "location- aware" -> "location-aware"
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '') // strip stray decorative emojis from table cells
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function isGoodTerm(raw: string): boolean {
-  const cleaned = raw.trim().replace(/^[•\-*\d.)\s]+/, '').replace(/[*:_]+$/g, '');
-  if (cleaned.length < 3 || cleaned.length > 48) return false;
+  const cleaned = dedupeRepeatedWords(
+    raw.trim().replace(/^[•\-*\d.)\s]+/, '').replace(/[*:_]+$/g, '')
+  );
+  if (cleaned.length < 3 || cleaned.length > 44) return false;
   const words = cleaned.split(/\s+/);
   if (words.length > 4) return false;
-  // Must start with a capital letter or known technical token (e.g. mRNA, iOS, pH)
   if (!/^[A-Z]/.test(cleaned) && !/^(mRNA|tRNA|rRNA|iOS|iPhone|iPad|pH|cDNA|eMMC)\b/.test(cleaned)) {
     return false;
   }
-  // Reject non-technical single lowercase or junk words
   if (TERM_BAD_START.test(cleaned)) return false;
   if (TERM_BAD_INTERNAL.test(cleaned)) return false;
   if (TERM_BAD_END.test(cleaned)) return false;
-  // Reject code/CSS/markup/punctuation noise
   if (/[<>{}[\]=;$@#%^&*+~`"'\\|!?]/.test(cleaned)) return false;
-  if (/\d{3,}/.test(cleaned)) return false; // pure numeric IDs / ports
+  if (/\d{3,}/.test(cleaned)) return false;
   if (STOP_WORDS.has(cleaned.toLowerCase())) return false;
   return /[a-zA-Z]{2,}/.test(cleaned);
 }
 
 function cleanTerm(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^[•\-*]\s*/, '')
-    .replace(/^\*\*|\*\*$/g, '')
-    .replace(/\s+/g, ' ')
-    .replace(/[:.,;]+$/, '');
+  return dedupeRepeatedWords(
+    raw
+      .trim()
+      .replace(/^[•\-*]\s*/, '')
+      .replace(/^\*\*|\*\*$/g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/[:.,;]+$/, '')
+  );
+}
+
+function isCompleteCleanDefinition(def: string): boolean {
+  const d = def.trim();
+  if (d.length < 18 || d.length > 260) return false;
+  if (/\.{3,}/.test(d)) return false; // TOC dot-leaders
+  if (/[,;:]\s*\.?$/.test(d)) return false; // Cut off mid-clause ("suggest,.")
+  if (/^(what|when|where|why|how|which|who|should|could|would|do|does|did|is|are|can)\b/i.test(d)) {
+    return false; // It's a question, not a definition
+  }
+  if (/\b(listing\s+\d|figure\s+\d|fig\.\s*\d|table\s+\d|chapter\s+\d|section\s+\d|this section|in later sections|in earlier sections|you will see|in this case|the same as|see above|see below|click here|already an|as well\b|view a list|specify what|next three buttons|in arduino code only)\b/i.test(d)) {
+    return false;
+  }
+  if (/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu.test(d)) return false;
+  // Reject sentences clearly cut off at a PDF line wrap (ending in dangling article/prep/adj)
+  if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|but|that|which|who|whom|whose|this|these|those|their|your|its|through|across|during|within|without|between|under|over|into|onto|upon|about|as|per|via|than|then|standard|custom|human|different|various|certain|new|old|other|each|every|all|any|some|many|more|most|not|be|is|are|was|were|will|would|can|should|must|remote|local|global|external|internal|digital|analog|primary|secondary|required|following)\.?$/i.test(d)) {
+    return false;
+  }
+  // Reject broken dangling gerund fragments or positional lead-ins
+  if (/^(always|also|just|even|still|only|actually|basically|simply|usually|normally|typically|often|sometimes|expediting|including|using|being|seen in|done in|the next|in arduino code)\b/i.test(d)) {
+    return false;
+  }
+  if (d.split(/\s+/).length < 4) return false;
+  return true;
 }
 
 function extractDefinitions(content: string, topicId: string): DefinitionPair[] {
@@ -796,10 +840,9 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
 
   const addDef = (rawTerm: string, rawDef: string, sentence: string) => {
     const term = cleanTerm(rawTerm);
-    const definition = rawDef.trim().replace(/\s+/g, ' ').replace(/^[—\-:]+\s*/, '');
+    const definition = fixPdfLineWrapArtifacts(rawDef.replace(/^[—\-:]+\s*/, ''));
     if (!isGoodTerm(term)) return;
-    if (definition.length < 12 || definition.length > 280) return;
-    if (/\.{4,}/.test(definition)) return; // skip TOC entries
+    if (!isCompleteCleanDefinition(definition)) return;
     if (/\b(figure|listing|table)\s+\d+/i.test(term)) return;
     const key = term.toLowerCase();
     if (seen.has(key)) return;

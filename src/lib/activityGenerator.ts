@@ -141,13 +141,91 @@ function lowerFirst(s: string): string {
 
 function capitalizeFirst(s: string): string {
   const t = s.trim();
-  return t ? t[0].toUpperCase() + t.slice(1) : '';
+  if (!t) return '';
+  if (/^(mRNA|tRNA|rRNA|iOS|iPhone|iPad|pH|cDNA|eMMC)\b/.test(t)) return t;
+  return t[0].toUpperCase() + t.slice(1);
+}
+
+function fixWrapAndNoise(s: string): string {
+  return s
+    .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2')
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '')
+    .replace(/\s+([.,;:!?])/g, '$1') // fix "index.html ." -> "index.html."
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeForDedupe(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function areNearDuplicates(a: string, b: string): boolean {
+  const na = normalizeForDedupe(a);
+  const nb = normalizeForDedupe(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.includes(nb) || nb.includes(na)) return true;
+  const maxLen = Math.max(na.length, nb.length);
+  if (maxLen >= 10 && Math.abs(na.length - nb.length) <= 3) {
+    // Catches typos like "increased automaticity" vs "Increased Automacity"!
+    if (levenshtein(na, nb) <= 3) return true;
+  }
+  return false;
+}
+
+function isNaturalDefinition(d: DefinitionPair): boolean {
+  if (!d.term || !d.definition) return false;
+  const term = d.term.trim();
+  const def = fixWrapAndNoise(d.definition);
+  if (term.length < 3 || def.length < 18) return false;
+  if (/\.{3,}/.test(def)) return false;
+  if (/[,;:]\s*\.?$/.test(def)) return false;
+  if (/\b(figure|fig\.|table|listing|chapter|section|this section|in later sections|in earlier sections|you will see|in this case|same as|already an|as well\b|view a list|specify what|next three buttons|in arduino code only)\b/i.test(term + ' ' + def)) {
+    return false;
+  }
+  if (/^(what|when|where|why|how|which|who|should|could|would|always|also|further|however|therefore|next|then|here|there|for example|this is|it is|expediting|seen in|done in|the next|in this|you will|as shown|see above|see below|click here|your graph|your project|in total there are)\b/i.test(def)) {
+    return false;
+  }
+  if (/^(disorder|details|detail|description|overview|summary|code in|understanding|initiating|continue|whenever|schedule|view|specify|changes|change)\b/i.test(term)) {
+    return false;
+  }
+  // Reject tautological giveaway definitions that literally repeat the full term (e.g. "Constants and variables: Defines all constants and variables")
+  if (term.length >= 6 && def.toLowerCase().includes(term.toLowerCase()) && def.split(/\s+/).length <= 8) {
+    return false;
+  }
+  // Reject sentences cut off mid-thought
+  if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|but|that|which|who|this|these|those|their|your|its|through|across|during|within|without|between|under|over|into|onto|upon|about|as|per|via|than|then|standard|custom|human|different|various|certain|remote|local|global|external|internal|digital|analog|primary|secondary|required|following)\.?$/i.test(def)) {
+    return false;
+  }
+  // Reject duplicate word artifacts like "MQTT MQTT" or "Effektif Workflow Effektif"
+  const tw = term.split(/\s+/);
+  if (tw.length >= 2 && tw[tw.length - 1].toLowerCase() === tw[0].toLowerCase()) return false;
+  return true;
+}
+
+type DefGrammar = 'cause' | 'verb' | 'adj' | 'noun';
+
+function classifyDefinitionGrammar(body: string): DefGrammar {
+  const t = body.trim();
+  if (/^(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\b/i.test(t)) {
+    return 'cause';
+  }
+  if (/^(categorized|used|designed|intended|built|stored|defined|useful|essential|responsible|available|helpful|ideal|suited|located|placed|configured)\b/i.test(t)) {
+    return 'adj';
+  }
+  // Third-person singular or imperative action verbs starting a definition
+  if (/^(produces|synthesizes|generates|stores|contains|breaks|converts|uses|modifies|unwinds|copies|oxidizes|builds|moves|divides|executes|selects?|assigns|maps|regulates|controls|coordinates|prevents|enables|allows|provides|creates|sends|receives|measures|captures?|transmits|schedules|interrupts|eliminates|improves|lowers|accelerates|separates|absorbs|fixes|pumps|collects|monitors|tracks|processes|protects|supports|handles|runs|operates|lets|helps)\b/i.test(t)) {
+    return 'verb';
+  }
+  return 'noun';
 }
 
 function cleanDefinitionBody(def: string): string {
-  return def
-    .trim()
-    .replace(/\s+/g, ' ')
+  return fixWrapAndNoise(def)
     .replace(/^(is|are|was|were|refers to|means|describes)\s+/i, '')
     .replace(/\.+$/, '');
 }
@@ -156,19 +234,12 @@ function cleanChapterLabel(title: string): string {
   return title.replace(/^chapter\s+\d+:\s*/i, '').trim() || title;
 }
 
-// Strip awkward non-factual / meta fragments from questions
-function isNaturalDefinition(d: DefinitionPair): boolean {
-  if (!d.term || !d.definition) return false;
-  if (d.term.length < 3 || d.definition.length < 18) return false;
-  if (/\.{3,}/.test(d.definition)) return false;
-  if (/\b(figure|fig\.|table|listing|chapter|section)\s+\d+/i.test(d.term)) return false;
-  if (/\b(in this chapter|you will|as shown|see above|see below|click here|your graph|your project|in total there are)\b/i.test(d.definition)) {
-    return false;
-  }
-  if (/^(also|further|however|therefore|next|then|here|there|for example|this is|it is)\b/i.test(d.definition)) {
-    return false;
-  }
-  return true;
+function formatDisplayOption(val: string, mode: 'term' | 'definition'): string {
+  const cleaned = fixWrapAndNoise(val);
+  if (mode === 'term') return cleaned;
+  // Always capitalize sentence start cleanly and end with a single period
+  const cap = capitalizeFirst(cleaned);
+  return /[.!?]$/.test(cap) ? cap : `${cap}.`;
 }
 
 // ---------- Academic Distractor Ranker (inspired by holi-lab/distractor-generator) ----------
@@ -177,7 +248,12 @@ function getAllDefs(topics: DetectedTopic[]): { def: DefinitionPair; topic: Dete
   const out: { def: DefinitionPair; topic: DetectedTopic }[] = [];
   for (const topic of topics) {
     for (const def of topic.definitions) {
-      if (isNaturalDefinition(def)) out.push({ def, topic });
+      if (isNaturalDefinition(def)) {
+        out.push({
+          def: { ...def, definition: fixWrapAndNoise(def.definition) },
+          topic,
+        });
+      }
     }
   }
   return out;
@@ -187,7 +263,7 @@ function getAllDefs(topics: DetectedTopic[]): { def: DefinitionPair; topic: Dete
  * Ranks candidate distractors by:
  *  1. Same-topic proximity (harder, misconception-prone)
  *  2. Word-count & character-length parity (prevents "pick the longest/shortest" giveaways)
- *  3. Avoiding substring leaks (distractor never contains or matches target)
+ *  3. Near-duplicate & typo-variant rejection (never shows two versions of the same answer!)
  */
 function pickSmartDistractors(
   target: DefinitionPair,
@@ -196,7 +272,6 @@ function pickSmartDistractors(
   fallbackTerms: string[]
 ): string[] {
   const targetVal = mode === 'term' ? target.term : target.definition;
-  const targetLower = targetVal.toLowerCase();
   const targetLen = targetVal.length;
   const targetWords = targetVal.split(/\s+/).length;
 
@@ -204,12 +279,12 @@ function pickSmartDistractors(
     .filter((p) => p.def.id !== target.id)
     .map((p) => {
       const candidate = mode === 'term' ? p.def.term : p.def.definition;
-      const candLower = candidate.toLowerCase();
-      if (candLower === targetLower) return null;
-      // Avoid obvious substring overlap
-      if (candLower.includes(targetLower) || targetLower.includes(candLower)) return null;
-      // Avoid leaking the target term inside a distractor definition
-      if (mode === 'definition' && target.term.length >= 4 && candLower.includes(target.term.toLowerCase())) {
+      if (areNearDuplicates(candidate, targetVal)) return null;
+      if (
+        mode === 'definition' &&
+        target.term.length >= 4 &&
+        candidate.toLowerCase().includes(target.term.toLowerCase())
+      ) {
         return null;
       }
 
@@ -217,7 +292,6 @@ function pickSmartDistractors(
       const lenRatio = Math.min(candidate.length, targetLen) / Math.max(candidate.length, targetLen, 1);
       const wordDiff = Math.abs(candidate.split(/\s+/).length - targetWords);
       const parityScore = lenRatio * 2.5 - wordDiff * 0.25;
-      // Light jitter keeps repeated quiz generations fresh while preserving quality ranking
       const score = sameTopicBonus + parityScore + Math.random() * 0.8;
       return { value: candidate, score };
     })
@@ -225,23 +299,17 @@ function pickSmartDistractors(
     .sort((a, b) => b.score - a.score);
 
   const picks: string[] = [];
-  const used = new Set<string>([targetLower]);
   for (const r of ranked) {
-    const k = r.value.toLowerCase();
-    if (!used.has(k)) {
-      used.add(k);
+    if (!picks.some((p) => areNearDuplicates(p, r.value)) && !areNearDuplicates(targetVal, r.value)) {
       picks.push(r.value);
     }
     if (picks.length === 3) break;
   }
 
-  // Fallback for sparse short-text files: use genuine domain keywords (never placeholder text)
   if (picks.length < 3 && mode === 'term') {
     for (const ft of shuffle(fallbackTerms)) {
       const cand = capitalizeFirst(ft);
-      const k = cand.toLowerCase();
-      if (!used.has(k) && !targetLower.includes(k) && !k.includes(targetLower)) {
-        used.add(k);
+      if (!areNearDuplicates(cand, targetVal) && !picks.some((p) => areNearDuplicates(p, cand))) {
         picks.push(cand);
       }
       if (picks.length === 3) break;
@@ -304,19 +372,38 @@ function formatQuizStem(
   subj: string,
   siblingTerm?: string
 ): { prompt: string; askMode: 'term' | 'definition' } {
-  const isCauseRel = /^(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\b/i.test(body);
+  const grammar = classifyDefinitionGrammar(body);
+
+  // Convert bare imperative verbs inside stems ("capture solar energy..." -> "captures solar energy...")
+  const safeVerbBody = body
+    .replace(/^capture\b/i, 'captures')
+    .replace(/^select\b/i, 'selects');
 
   if (level === 'elementary') {
-    if (style === 0) return { prompt: `Which answer matches this meaning: ${body}?`, askMode: 'term' };
+    if (style === 0 || style === 2) {
+      if (grammar === 'verb') {
+        return { prompt: `Which one ${safeVerbBody}?`, askMode: 'term' };
+      }
+      if (grammar === 'cause') {
+        return { prompt: `What happens ${body}?`, askMode: 'term' };
+      }
+      return { prompt: `Which word matches this meaning: ${body}?`, askMode: 'term' };
+    }
     if (style === 1) return { prompt: `What does ${term} mean?`, askMode: 'definition' };
-    if (style === 2) return { prompt: `Which word or idea describes ${body}?`, askMode: 'term' };
-    return { prompt: `Which choice best tells about ${term}?`, askMode: 'definition' };
+    return { prompt: `Which choice best describes ${term}?`, askMode: 'definition' };
   }
 
   if (level === 'high_school') {
-    if (style === 0) return { prompt: `Which term best fits the following description: ${body}?`, askMode: 'term' };
-    if (style === 1) return { prompt: `What is the main job or meaning of ${term}?`, askMode: 'definition' };
-    if (style === 2) return { prompt: `In ${subj}, which concept explains ${body}?`, askMode: 'term' };
+    if (style === 0 || style === 2) {
+      if (grammar === 'verb') {
+        return { prompt: `Which term or structure ${safeVerbBody}?`, askMode: 'term' };
+      }
+      if (grammar === 'cause') {
+        return { prompt: `Which outcome is ${body}?`, askMode: 'term' };
+      }
+      return { prompt: `Which concept refers to ${body}?`, askMode: 'term' };
+    }
+    if (style === 1) return { prompt: `What is the main function or meaning of ${term}?`, askMode: 'definition' };
     return {
       prompt: siblingTerm
         ? `How is ${term} different from ${siblingTerm}?`
@@ -327,50 +414,78 @@ function formatQuizStem(
 
   if (level === 'medical_school') {
     if (style === 0) {
+      if (grammar === 'cause') {
+        return {
+          prompt: `Which clinical finding is ${body}?`,
+          askMode: 'term',
+        };
+      }
+      if (grammar === 'verb') {
+        return {
+          prompt: `Which structure or mechanism ${safeVerbBody}?`,
+          askMode: 'term',
+        };
+      }
       return {
-        prompt: isCauseRel
-          ? `A patient presents with a finding ${body}. Which clinical finding or condition is most consistent with this mechanism?`
-          : `Which clinical concept or structure corresponds to ${body}?`,
+        prompt: `Which clinical concept or structure represents ${body}?`,
         askMode: 'term',
       };
     }
     if (style === 1) {
       return {
-        prompt: `Which pathophysiologic mechanism or classic finding is most closely associated with ${term}?`,
+        prompt: `Which mechanism or classic finding is most closely associated with ${term}?`,
         askMode: 'definition',
       };
     }
     if (style === 2) {
+      if (grammar === 'cause') {
+        return {
+          prompt: `During a physical exam, a clinician suspects a mechanism ${body}. Which finding aligns best with this pathophysiology?`,
+          askMode: 'term',
+        };
+      }
+      if (grammar === 'verb') {
+        return {
+          prompt: `Which structure, enzyme, or process ${safeVerbBody}?`,
+          askMode: 'term',
+        };
+      }
       return {
-        prompt: `During a physical examination or diagnostic workup, a clinician notes findings ${isCauseRel ? body : `consistent with ${body}`}. What is the most likely identification?`,
+        prompt: `On clinical evaluation, a patient exhibits ${body}. Which term best identifies this finding?`,
         askMode: 'term',
       };
     }
     return {
       prompt: siblingTerm
-        ? `When building a differential between ${term} and ${siblingTerm}, which feature specifically characterizes ${term}?`
-        : `On board-style evaluation, which statement most accurately characterizes ${term}?`,
+        ? `When distinguishing ${term} from ${siblingTerm}, which feature specifically points to ${term}?`
+        : `Which statement most accurately characterizes ${term}?`,
       askMode: 'definition',
     };
   }
 
   if (level === 'graduate') {
-    if (style === 0) return { prompt: `Which concept or mechanism directly accounts for ${body}?`, askMode: 'term' };
-    if (style === 1) return { prompt: `Which explanation most precisely captures the role and constraints of ${term}?`, askMode: 'definition' };
-    if (style === 2) {
+    if (style === 0 || style === 2) {
+      if (grammar === 'verb') return { prompt: `Which component or mechanism ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which phenomenon occurs ${body}?`, askMode: 'term' };
       const lead = scenarioLead(domain, subj);
-      return { prompt: `${lead} ${body}. Which principle or component governs this behavior?`, askMode: 'term' };
+      return { prompt: `${lead} ${body}. Which concept governs this behavior?`, askMode: 'term' };
     }
+    if (style === 1) return { prompt: `Which statement most precisely describes ${term}?`, askMode: 'definition' };
     return {
       prompt: siblingTerm
         ? `Compared with ${siblingTerm}, which property uniquely distinguishes ${term}?`
-        : `Which statement reflects the most rigorous characterization of ${term}?`,
+        : `Which explanation best captures the role of ${term}?`,
       askMode: 'definition',
     };
   }
 
   // Default: College Introductory (100–200)
-  if (style === 0) return { prompt: `Which concept is accurately described by ${body}?`, askMode: 'term' };
+  if (style === 0) {
+    if (grammar === 'verb') return { prompt: `Which structure or process ${safeVerbBody}?`, askMode: 'term' };
+    if (grammar === 'adj') return { prompt: `Which option is ${body}?`, askMode: 'term' };
+    if (grammar === 'cause') return { prompt: `Which phenomenon is ${body}?`, askMode: 'term' };
+    return { prompt: `Which concept refers to ${body}?`, askMode: 'term' };
+  }
   if (style === 1) {
     const stems = [
       `What is the primary role or characteristic of ${term}?`,
@@ -380,6 +495,16 @@ function formatQuizStem(
     return { prompt: stems[Math.floor(Math.random() * stems.length)], askMode: 'definition' };
   }
   if (style === 2) {
+    // Only use noun-phrase scenario leads when body IS a noun phrase!
+    if (grammar === 'verb') {
+      return { prompt: `Which component or process ${safeVerbBody}?`, askMode: 'term' };
+    }
+    if (grammar === 'adj') {
+      return { prompt: `Which tool, component, or concept is ${body}?`, askMode: 'term' };
+    }
+    if (grammar === 'cause') {
+      return { prompt: `Which outcome or finding is most directly ${body}?`, askMode: 'term' };
+    }
     const lead = scenarioLead(domain, subj);
     return { prompt: `${lead} ${body}. Which concept applies here?`, askMode: 'term' };
   }
@@ -431,13 +556,15 @@ function buildQuizItems(
 
     const distractors = pickSmartDistractors(def, distractorPool, askMode, fallbackTerms);
     if (distractors.length < 3) continue;
-    const correctAnswer = askMode === 'term' ? def.term : def.definition;
-    const options = shuffle([correctAnswer, ...distractors]);
+    const rawCorrect = askMode === 'term' ? def.term : def.definition;
+    const formattedCorrect = formatDisplayOption(rawCorrect, askMode);
+    const formattedDistractors = distractors.map((d) => formatDisplayOption(d, askMode));
+    const options = shuffle([formattedCorrect, ...formattedDistractors]);
 
     const explanation =
       style === 3 && sibling
-        ? `${def.term}: ${def.definition} By contrast, ${sibling.def.term}: ${sibling.def.definition}`
-        : `${def.term}: ${def.definition}`;
+        ? `${def.term}: ${formatDisplayOption(def.definition, 'definition')} By contrast, ${sibling.def.term}: ${formatDisplayOption(sibling.def.definition, 'definition')}`
+        : `${def.term}: ${formatDisplayOption(def.definition, 'definition')}`;
 
     const hint =
       level === 'elementary'
@@ -456,7 +583,7 @@ function buildQuizItems(
       difficulty: style === 3 && level !== 'elementary' ? 'challenge' : def.difficulty,
       prompt,
       options,
-      correctIndex: options.indexOf(correctAnswer),
+      correctIndex: options.indexOf(formattedCorrect),
       explanation,
       hint,
       sourceTerm: def.term,
@@ -467,13 +594,14 @@ function buildQuizItems(
   if (items.length < limit) {
     const allFacts = topics.flatMap((t) =>
       t.facts
-        .filter(
-          (f) =>
-            f.text.length >= 30 &&
-            f.text.length <= 210 &&
-            !/\.{3,}|\b(figure|table|listing|chapter)\s+\d+/i.test(f.text)
-        )
-        .map((f) => ({ fact: f, topic: t }))
+        .filter((f) => {
+          const txt = fixWrapAndNoise(f.text);
+          if (txt.length < 34 || txt.length > 210) return false;
+          if (/\.{3,}|[,;:]\s*\.?$|\b(figure|table|listing|chapter|section|this section|in later sections|you will see)\b/i.test(txt)) return false;
+          if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|through|standard|remote|custom|digital|analog)\.?$/i.test(txt)) return false;
+          return true;
+        })
+        .map((f) => ({ fact: { ...f, text: fixWrapAndNoise(f.text) }, topic: t }))
     );
 
     for (const { fact, topic } of allFacts) {
