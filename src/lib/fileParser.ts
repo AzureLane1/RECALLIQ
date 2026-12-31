@@ -533,6 +533,43 @@ function parseJsonToReadableText(jsonText: string): string {
   return String(parsed);
 }
 
+function extractCellText(el: Element): string {
+  const parts: string[] = [];
+  const walkNode = (node: Node) => {
+    if (node.nodeType === 3) {
+      const txt = (node.textContent || '').replace(/\u00a0/g, ' ');
+      if (txt) parts.push(txt);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const elem = node as Element;
+    const tag = elem.tagName.toLowerCase();
+    if (tag === 'br') {
+      parts.push(' ');
+      return;
+    }
+    const isBlock = /^(p|div|li|tr|h[1-6])$/.test(tag);
+    if (isBlock && parts.length > 0 && !/\s$/.test(parts[parts.length - 1])) {
+      parts.push(' ');
+    }
+    for (const child of Array.from(elem.childNodes)) {
+      walkNode(child);
+    }
+    if (isBlock) parts.push(' ');
+  };
+  walkNode(el);
+
+  return parts
+    .join('')
+    .replace(/\u2B50/g, '')
+    .replace(/\u2705|\u2713|\u2714/g, ' Present ')
+    .replace(/\u26D4\uFE0F?|\u274C|\u2717|\u2718/g, ' Absent ')
+    .replace(/([a-z0-9)])([‘“])/gi, '$1 $2')
+    .replace(/\s*\(\s*/g, ' (')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: ExtractedFigure[] }> {
   // Convert to HTML first so headings AND table rows stay intact (instead of flattening table cells!)
   const htmlResult = await mammoth.convertToHtml({ arrayBuffer: buffer });
@@ -545,7 +582,7 @@ async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: 
     const walk = (el: Element) => {
       const tag = el.tagName.toLowerCase();
       if (/^h[1-4]$/.test(tag)) {
-        const heading = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const heading = extractCellText(el);
         if (heading) blocks.push(`# ${heading}`);
         return;
       }
@@ -553,9 +590,7 @@ async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: 
         const rows = Array.from(el.querySelectorAll('tr'));
         if (rows.length > 0) {
           const getCells = (tr: Element) =>
-            Array.from(tr.querySelectorAll('td, th')).map((c) =>
-              (c.textContent || '').replace(/\s+/g, ' ').trim()
-            );
+            Array.from(tr.querySelectorAll('td, th')).map((c) => extractCellText(c));
 
           const isShortCodePair = (cells: string[]) => {
             const ne = cells.filter(Boolean);
@@ -630,13 +665,13 @@ async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: 
       }
       if (tag === 'ul' || tag === 'ol') {
         for (const li of Array.from(el.querySelectorAll(':scope > li'))) {
-          const t = (li.textContent || '').replace(/\s+/g, ' ').trim();
+          const t = extractCellText(li);
           if (t) blocks.push(`- ${t}`);
         }
         return;
       }
       if (tag === 'p') {
-        const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const t = extractCellText(el);
         if (t) blocks.push(t);
         return;
       }

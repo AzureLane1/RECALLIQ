@@ -149,10 +149,19 @@ function capitalizeFirst(s: string): string {
 function fixWrapAndNoise(s: string): string {
   return s
     .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2')
-    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}\u2B50]|\uFE0E|\uFE0F/gu, '')
+    .replace(/\u2B50/g, '')
+    .replace(/\u2705|\u2713|\u2714/g, 'Present')
+    .replace(/\u26D4\uFE0F?|\u274C|\u2717|\u2718/g, 'Absent')
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]|\uFE0E|\uFE0F/gu, '')
+    .replace(/([a-z0-9)])([‘“])/gi, '$1 $2')
+    .replace(/\bnonconductionwith\b/gi, 'non-conduction with')
     .replace(/\bresult\s+to\b/gi, 'results in')
     .replace(/\bresults\s+to\b/gi, 'results in')
     .replace(/\bresulting\s+to\b/gi, 'resulting in')
+    .replace(/[A-Za-z][A-Za-z0-9\s/-]{0,24}:\s*(?=;|$)/g, '')
+    .replace(/\s*;\s*;+/g, '; ')
+    .replace(/^\s*[;:,]+\s*/, '')
+    .replace(/\s*[;:,]+\s*$/, '')
     .replace(/\s+and can be downloaded from\s+https?:\/\/\S+/gi, '')
     .replace(/\s+hosted at\s+https?:\/\/\S+/gi, '')
     .replace(/\.{2,}/g, '.')
@@ -207,14 +216,57 @@ function areNearDuplicates(a: string, b: string): boolean {
   return false;
 }
 
+const AMBIGUOUS_EXAM_TERMS = new Set([
+  'normal', 'abnormal', 'recent', 'initial', 'early', 'late', 'onset', 'mild', 'moderate',
+  'severe', 'acute', 'chronic', 'primary', 'secondary', 'standing', 'squatting', 'inspiration',
+  'expiration', 'regular', 'irregular', 'benign', 'serious', 'positive', 'negative', 'present',
+  'absent', 'high', 'low', 'left', 'right', 'upper', 'lower', 'anterior', 'posterior', 'inferior',
+  'lateral', 'septal', 'trigger', 'action', 'input', 'output', 'overview', 'summary', 'comparison',
+  'example', 'details', 'description', 'sequence', 'baseline',
+]);
+
+function isAmbiguousExamTerm(term: string): boolean {
+  const t = term.trim().replace(/[.,;:!?()[\]]+$/g, '').trim();
+  if (!t || t.length < 3) return true;
+  if (AMBIGUOUS_EXAM_TERMS.has(t.toLowerCase())) return true;
+  if (WEAK_FLASHCARD_TERMS.has(t.toLowerCase())) return true;
+  if (
+    /^(type|stage|phase|class|grade|level|group|tier|form|mode|step|case|part|degree|order|series|version|variant|subtype|category|model|method|option|choice|item|table|figure|section|chapter)\s+(\d+[a-z]?|[ivxlcdm]+|[a-z]|one|two|three|four|five)$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s*(degree|stage|phase|type|class|grade|level|order|tier|step|part|form|line|choice)?$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isNaturalDefinition(d: DefinitionPair): boolean {
   if (!d.term || !d.definition) return false;
   const term = d.term.trim();
   const def = fixWrapAndNoise(d.definition);
+  if (isAmbiguousExamTerm(term)) return false;
   if (term.length < 3 || def.length < 18) return false;
+  // Reject bare column-header rows like "Enlargements -> P wave pattern; Physiology."
+  if (/^(p wave pattern|ecg findings|clinical manifestation|abnormal structure|embryologic basis|description|physiology|pr interval|qrs complex|st segment|t wave|u wave)\b[;\s,:a-z]*\.?$/i.test(def) && def.split(/\s+/).length <= 5) {
+    return false;
+  }
   if (containsCodeOrUrl(term + ' ' + def)) return false;
   if (/\.{3,}/.test(def)) return false;
   if (/[,;:]\s*\.?$/.test(def)) return false;
+  // Reject malformed table-cell dumps (":;", ";;", 4+ semicolons, stuck camelCase words like "nonconductionwith" / "preloadIncreased")
+  if (/:\s*;|;;|::/.test(def)) return false;
+  if ((def.match(/;/g) || []).length >= 4) return false;
+  if (/\bnonconductionwith\b|‘\s*serious\s*’|’[A-Za-z]|[a-z]{5,}[A-Z][a-z]{3,}/.test(d.definition)) {
+    const allowedCamel = /\b(digitalWrite|analogRead|MainActivity|ImageView|JavaScript|TypeScript|NodeRED|TinyGPS|Serial|ArrayList|HashMap|WebSocket|localStorage|sessionStorage)\b/;
+    if (!allowedCamel.test(d.definition)) return false;
+  }
   if (/\b(figure|fig\.|table|listing|chapter|section|this section|in later sections|in earlier sections|you will see|in this case|same as|already an|as well\b|view a list|specify what|next three buttons|in arduino code only)\b/i.test(term + ' ' + def)) {
     return false;
   }
@@ -689,12 +741,24 @@ function formatQuizStem(
       };
     }
     if (style === 1) {
+      const hasMechanism = /\b(due to|secondary to|caused by|results? in|leads? to|failure of|abnormal|impaired|increased|decreased|inability|reentry|automaticity|triggered|block|occlusion|narrowing|deficiency|mutation|enzyme|receptor|pathway|displacement|fusion)\b/i.test(body);
+      const hasEcg = /\b(p wave|p waves|qrs|st segment|t wave|pr interval|u wave|ecg|ekg|rhythm|fibrillatory|slurred)\b/i.test(body);
+      const options1 = hasMechanism
+        ? [
+            `Which of the following mechanisms is most likely involved in ${term}?`,
+            `${term} is primarily driven by which of the following?`,
+          ]
+        : hasEcg
+          ? [
+              `Which of the following ECG findings is most characteristic of ${term}?`,
+              `In a patient with ${term}, which of the following patterns is expected?`,
+            ]
+          : [
+              `Which of the following is most commonly associated with ${term}?`,
+              `${term} is characterized by which of the following?`,
+            ];
       return {
-        prompt: pickOne([
-          `Which of the following is most commonly associated with ${term}?`,
-          `${term} is characterized by which of the following?`,
-          `In a patient with ${term}, which of the following mechanisms is most likely involved?`,
-        ]),
+        prompt: pickOne(options1),
         askMode: 'definition',
       };
     }

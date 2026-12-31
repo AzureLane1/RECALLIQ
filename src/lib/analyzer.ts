@@ -348,11 +348,15 @@ function isLikelyGenericHeading(line: string): boolean {
   // Reject coordinate/lead/code key-value pairs like "II: V1", "V1: W", "A: B", "QRS: PR"
   if (/^[A-Za-z0-9]{1,4}\s*[:/|-]\s*[A-Za-z0-9]{1,4}$/.test(t)) return false;
 
-  // Markdown headings (skip tiny code/symbol-only markdown headings like "# II: V1")
+  // Markdown headings (skip tiny code/symbol-only or standalone adjective/table-cell headings like "# II: V1" or "# Prolonged")
   if (/^#{1,4}\s+.+/.test(t)) {
     const body = t.replace(/^#{1,4}\s+/, '').trim();
     if (/^[A-Za-z0-9]{1,4}\s*[:/|-]\s*[A-Za-z0-9]{1,4}$/.test(body)) return false;
     if (body.length < 4 || !/[a-zA-Z]{3,}/.test(body)) return false;
+    if (isAmbiguousOrIncompleteTerm(body)) return false;
+    if (/^(prolonged|shortened|elevated|depressed|widened|narrowed|inverted|flattened|peaked|absent|present|normal|abnormal|benign|serious|onset|recent|stable|unstable|high grade avb)$/i.test(body)) {
+      return false;
+    }
     return true;
   }
   // Numbered headings like "1. Introduction" or "2.3 Memory Allocation"
@@ -935,6 +939,53 @@ function normalizeReviewerGrammar(text: string): string {
     .trim();
 }
 
+const AMBIGUOUS_SINGLE_TERMS = new Set([
+  'normal', 'abnormal', 'recent', 'initial', 'early', 'late', 'onset', 'mild', 'moderate',
+  'severe', 'acute', 'chronic', 'primary', 'secondary', 'standing', 'squatting', 'inspiration',
+  'expiration', 'regular', 'irregular', 'benign', 'serious', 'positive', 'negative', 'present',
+  'absent', 'high', 'low', 'left', 'right', 'upper', 'lower', 'anterior', 'posterior', 'inferior',
+  'lateral', 'septal', 'trigger', 'action', 'input', 'output', 'overview', 'summary', 'comparison',
+  'example', 'details', 'description', 'sequence', 'baseline', 'classic', 'typical', 'atypical',
+  'acute onset', 'chronic phase', 'early stage', 'late stage', 'other', 'unknown', 'mixed',
+]);
+
+function isAmbiguousOrIncompleteTerm(raw: string): boolean {
+  const t = raw.trim().replace(/[.,;:!?()[\]]+$/g, '').trim();
+  if (!t) return true;
+  if (AMBIGUOUS_SINGLE_TERMS.has(t.toLowerCase())) return true;
+  // Reject bare qualifiers with no subject noun: "Type 2", "Type 1", "Stage 3", "Phase II", "Grade 1", "Class A", "Second Degree", "Third Degree"
+  if (
+    /^(type|stage|phase|class|grade|level|group|tier|form|mode|step|case|part|degree|order|series|version|variant|subtype|category|model|method|option|choice|item|table|figure|section|chapter)\s+(\d+[a-z]?|[ivxlcdm]+|[a-z]|one|two|three|four|five)$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s*(degree|stage|phase|type|class|grade|level|order|tier|step|part|form|line|choice)?$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function cleanTableDefinitionText(raw: string): string {
+  return raw
+    .replace(/\u2B50/g, '')
+    .replace(/\u2705|\u2713|\u2714/g, 'Present')
+    .replace(/\u26D4\uFE0F?|\u274C|\u2717|\u2718/g, 'Absent')
+    .replace(/([a-z0-9)])([‘“])/gi, '$1 $2')
+    .replace(/\bnonconductionwith\b/gi, 'non-conduction with')
+    .replace(/[A-Za-z][A-Za-z0-9\s/-]{0,24}:\s*(?=;|$)/g, '') // strip empty "QRS complex:;"
+    .replace(/\s*;\s*;+/g, '; ')
+    .replace(/^\s*[;:,]+\s*/, '')
+    .replace(/\s*[;:,]+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isGoodTerm(raw: string): boolean {
   const cleaned = dedupeRepeatedWords(
     raw
@@ -948,6 +999,7 @@ function isGoodTerm(raw: string): boolean {
   if (!/^[A-Z]/.test(cleaned) && !/^(mRNA|tRNA|rRNA|iOS|iPhone|iPad|pH|cDNA|eMMC)\b/.test(cleaned)) {
     return false;
   }
+  if (isAmbiguousOrIncompleteTerm(cleaned)) return false;
   if (TERM_BAD_START.test(cleaned)) return false;
   if (TERM_BAD_INTERNAL.test(cleaned)) return false;
   if (TERM_BAD_END.test(cleaned)) return false;
@@ -972,8 +1024,17 @@ function cleanTerm(raw: string): string {
 function isCompleteCleanDefinition(def: string): boolean {
   const d = def.trim();
   if (d.length < 18 || d.length > 260) return false;
+  // Reject bare column-header rows like "P wave pattern; Physiology." or "Description; ECG Findings."
+  if (/^(p wave pattern|ecg findings|clinical manifestation|abnormal structure|embryologic basis|description|physiology|pr interval|qrs complex|st segment|t wave|u wave)\b[;\s,:a-z]*\.?$/i.test(d) && d.split(/\s+/).length <= 5) {
+    return false;
+  }
   if (/\.{3,}/.test(d)) return false; // TOC dot-leaders
   if (/[,;:]\s*\.?$/.test(d)) return false; // Cut off mid-clause ("suggest,.")
+  if (/:\s*;|;;|\bType:\s*Tachyarrhythmias\b/i.test(d)) return false; // Raw broken spreadsheet row dump
+  if ((d.match(/;/g) || []).length >= 4) return false; // Unreadable raw table dump with 5+ cells
+  if (/\b[a-z]{5,}[A-Z][a-z]{3,}\b/.test(d) && !/\b(digitalWrite|analogRead|MainActivity|ImageView|JavaScript|TypeScript|NodeRED|TinyGPS|Serial|ArrayList|HashMap|WebSocket|localStorage|sessionStorage)\b/.test(d)) {
+    return false; // Stuck DOCX cells like "preloadIncreased" or "conductionAtrial"
+  }
   if (/^(what|when|where|why|how|which|who|should|could|would|do|does|did|is|are|can)\b/i.test(d)) {
     return false; // It's a question, not a definition
   }
@@ -1000,8 +1061,8 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
 
   const addDef = (rawTerm: string, rawDef: string, sentence: string) => {
     const term = cleanTerm(rawTerm);
-    const definition = normalizeReviewerGrammar(
-      fixPdfLineWrapArtifacts(rawDef.replace(/^[—\-:]+\s*/, ''))
+    const definition = cleanTableDefinitionText(
+      normalizeReviewerGrammar(fixPdfLineWrapArtifacts(rawDef.replace(/^[—\-:]+\s*/, '')))
     );
     if (!isGoodTerm(term)) return;
     if (!isCompleteCleanDefinition(definition)) return;
@@ -1219,8 +1280,7 @@ function extractFacts(
         bestKw = capPhrase[1];
       }
     }
-    if (!bestKw || !isGoodKeyTerm(bestKw, knownDefTerms)) continue;
-    if (score >= 2) {
+    if (!isAmbiguousOrIncompleteTerm(bestKw) && isGoodKeyTerm(bestKw, knownDefTerms) && score >= 2) {
       scored.push({ s, score, keyTerm: bestKw });
     }
   }
