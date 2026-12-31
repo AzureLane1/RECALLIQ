@@ -794,6 +794,9 @@ export function MaterialDetailView({
   onBack,
   onRenameTopic,
   onReanalyze,
+  onReanalyzeWithAI,
+  aiReanalyzing,
+  aiConfigured,
   onOpenNotes,
   onQuickCreateActivity,
   onOpenCreateModal,
@@ -806,6 +809,9 @@ export function MaterialDetailView({
   onBack: () => void;
   onRenameTopic: (topicId: string, newTitle: string) => void;
   onReanalyze: () => void;
+  onReanalyzeWithAI: () => void;
+  aiReanalyzing: boolean;
+  aiConfigured: boolean;
   onOpenNotes: () => void;
   onQuickCreateActivity: (type: ActivityType, topicIds?: string[]) => void;
   onOpenCreateModal: (type: ActivityType, topicIds?: string[]) => void;
@@ -866,9 +872,19 @@ export function MaterialDetailView({
               <BookOpen size={14} aria-hidden="true" />
               AI Study Notes{(material.figures?.length ?? 0) > 0 ? ` (${material.figures!.length} figs)` : ''}
             </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onReanalyze}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onReanalyze} disabled={aiReanalyzing}>
               <RefreshCw size={14} aria-hidden="true" />
               Re-analyze Topics
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onReanalyzeWithAI}
+              disabled={aiReanalyzing}
+              title={aiConfigured ? 'Re-group into exact main topics using your configured AI provider' : 'Configure Gemini/OpenAI API key in Settings to enable AI topic grouping'}
+            >
+              <Sparkles size={14} className={aiConfigured ? 'text-accent' : undefined} aria-hidden="true" />
+              {aiReanalyzing ? 'Analyzing with AI…' : 'AI Re-analyze'}
             </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAnalyticsForMaterial}>
               <BarChart3 size={15} aria-hidden="true" />

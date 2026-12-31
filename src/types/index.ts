@@ -301,6 +301,7 @@ export interface AppSettings {
   aiProvider: 'local' | 'gemini' | 'openai';
   aiApiKey: string;
   aiModel: string;
+  aiTopicTarget?: number;
 }
 
 export interface AppDatabase {

@@ -15,7 +15,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reduceMotionOverride: false,
   aiProvider: 'local',
   aiApiKey: '',
-  aiModel: 'gemini-2.5-flash',
+  aiModel: 'gemini-3.8-flash',
+  aiTopicTarget: 0,
 };
 
 export const EMPTY_DB: AppDatabase = {

@@ -698,14 +698,14 @@ export function SettingsView({
         </label>
       </section>
 
-      {/* Optional AI Enhancement */}
+      {/* Optional AI Integration */}
       <section className="card stack">
         <div className="row" style={{ gap: '0.5rem' }}>
           <Sparkles size={18} className="text-accent" aria-hidden="true" />
-          <h2 className="section-title">Optional AI Quiz Enhancement</h2>
+          <h2 className="section-title">AI Integration (Topics, Notes & Questions)</h2>
         </div>
         <p className="text-sm text-secondary">
-          StudyPulse works 100% locally with zero API keys needed. If you want deeper LLM-generated quiz questions, you can connect your own Gemini or OpenAI API key (stored strictly on this device).
+          RecallIQ works 100% locally with zero API keys. Connect your own Google Gemini or OpenAI API key (stored strictly on this device — never sent to the shared server) for AI topic grouping into your exact main chapters, cleaner study notes, and deeper exam questions.
         </p>
 
         <div className="grid-2">
@@ -718,7 +718,7 @@ export function SettingsView({
               onChange={(e) =>
                 onUpdateSettings({
                   aiProvider: e.target.value as AppSettings['aiProvider'],
-                  aiModel: e.target.value === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash',
+                  aiModel: e.target.value === 'openai' ? 'gpt-4o-mini' : 'gemini-3.8-flash',
                 })
               }
             >
@@ -730,30 +730,67 @@ export function SettingsView({
 
           {settings.aiProvider !== 'local' ? (
             <div className="field">
-              <label className="field-label" htmlFor="set-ai-model">Model</label>
+              <label className="field-label" htmlFor="set-ai-model">Model ID</label>
               <input
                 id="set-ai-model"
                 className="input"
+                list="gemini-model-presets"
                 value={settings.aiModel}
                 onChange={(e) => onUpdateSettings({ aiModel: e.target.value })}
+                placeholder="gemini-3.8-flash"
+              />
+              {settings.aiProvider === 'gemini' ? (
+                <datalist id="gemini-model-presets">
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash (recommended)</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (fastest/cheapest)</option>
+                  <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro Preview (deep reasoning)</option>
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (alias → 3.5 Flash-Lite)</option>
+                  <option value="gemini-2.5-pro">Gemini 2.5 Pro (alias → 3.8 Flash)</option>
+                </datalist>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="grid-2">
+          <div className="field">
+            <label className="field-label" htmlFor="set-ai-topic-target">AI Topic Count Target</label>
+            <select
+              id="set-ai-topic-target"
+              className="select"
+              value={settings.aiTopicTarget ?? 0}
+              onChange={(e) => onUpdateSettings({ aiTopicTarget: Number(e.target.value) })}
+            >
+              <option value={0}>Auto (4–6 main topics for reviewers)</option>
+              <option value={4}>4 main topics</option>
+              <option value={5}>5 main topics</option>
+              <option value={6}>6 main topics</option>
+              <option value={8}>8 main topics</option>
+              <option value={10}>10 main topics</option>
+              <option value={12}>12 main topics</option>
+            </select>
+          </div>
+
+          {settings.aiProvider !== 'local' ? (
+            <div className="field">
+              <label className="field-label" htmlFor="set-ai-key">API Key (local device only)</label>
+              <input
+                id="set-ai-key"
+                className="input"
+                type="password"
+                value={settings.aiApiKey}
+                onChange={(e) => onUpdateSettings({ aiApiKey: e.target.value })}
+                placeholder="Paste your Google AI Studio / OpenAI key..."
+                autoComplete="off"
               />
             </div>
           ) : null}
         </div>
 
-        {settings.aiProvider !== 'local' ? (
-          <div className="field">
-            <label className="field-label" htmlFor="set-ai-key">API Key (local device only)</label>
-            <input
-              id="set-ai-key"
-              className="input"
-              type="password"
-              value={settings.aiApiKey}
-              onChange={(e) => onUpdateSettings({ aiApiKey: e.target.value })}
-              placeholder="Paste your key here..."
-              autoComplete="off"
-            />
-          </div>
+        {settings.aiProvider === 'gemini' ? (
+          <p className="text-xs text-muted">
+            Note: Antigravity&apos;s internal tier name (&ldquo;Gemini Helium&rdquo;) is not a public Gemini REST API model ID. Use a public Google AI Studio model ID such as <code>gemini-3.8-flash</code>, <code>gemini-3.5-flash-lite</code>, or <code>gemini-3.1-pro-preview</code>.
+          </p>
         ) : null}
       </section>
 

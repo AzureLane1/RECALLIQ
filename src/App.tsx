@@ -38,6 +38,7 @@ import {
 import { api, getStoredToken, setStoredToken } from './lib/api';
 import { buildSampleMaterials } from './lib/sampleMaterials';
 import { analyzeStudyMaterial } from './lib/analyzer';
+import { tryAnalyzeTopicsWithAI } from './lib/aiTopicAnalyzer';
 import { generateStructuredNotes, tryGenerateAINotes } from './lib/noteMaker';
 import {
   generateActivitySet,
@@ -101,6 +102,7 @@ export default function App() {
   }>({ open: false });
   const [isCreating, setIsCreating] = useState(false);
   const [isGeneratingNotes, setIsGeneratingNotes] = useState(false);
+  const [isAiReanalyzing, setIsAiReanalyzing] = useState(false);
 
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -331,6 +333,49 @@ export default function App() {
     [currentUser, backendOnline]
   );
 
+  const handleReanalyzeWithAI = useCallback(
+    async (materialId: string, materialOverride?: StudyMaterial) => {
+      const target = materialOverride ?? db.materials.find((m) => m.id === materialId);
+      if (!target || !target.rawText) return;
+      if (db.settings.aiProvider === 'local' || !db.settings.aiApiKey.trim()) {
+        notify('Add your Google Gemini (or OpenAI) API key in Settings → AI Integration first.', 'info');
+        navigate('settings');
+        return;
+      }
+      setIsAiReanalyzing(true);
+      try {
+        const result = await tryAnalyzeTopicsWithAI(target, db.settings);
+        if (!result.material) {
+          notify(result.error || 'AI topic analysis failed. Using local topics.', 'err');
+          return;
+        }
+        const updated = result.material;
+        setDb((prev) => ({
+          ...prev,
+          materials: prev.materials.map((m) => (m.id === materialId ? updated : m)),
+        }));
+        if (currentUser && backendOnline) {
+          try {
+            await api.saveMaterial(updated);
+          } catch (err) {
+            notify(
+              `AI topics applied locally, but server save failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+              'err'
+            );
+            return;
+          }
+        }
+        notify(
+          `AI grouped "${updated.title}" into ${updated.topics.length} main topics (${db.settings.aiModel || 'gemini-3.8-flash'})!`,
+          'ok'
+        );
+      } finally {
+        setIsAiReanalyzing(false);
+      }
+    },
+    [db.materials, db.settings, currentUser, backendOnline, notify]
+  );
+
   const handleMaterialCreated = (material: StudyMaterial) => {
     setDb((prev) => ({
       ...prev,
@@ -341,6 +386,9 @@ export default function App() {
     }
     setActiveMaterialId(material.id);
     navigate('material');
+    if (db.settings.aiProvider !== 'local' && db.settings.aiApiKey.trim()) {
+      void handleReanalyzeWithAI(material.id, material);
+    }
   };
 
   const handleLoadSamples = () => {
@@ -1002,6 +1050,9 @@ export default function App() {
               onBack={() => navigate('library')}
               onRenameTopic={(tid, newTitle) => handleRenameTopic(activeMaterial.id, tid, newTitle)}
               onReanalyze={() => handleReanalyzeMaterial(activeMaterial.id)}
+              onReanalyzeWithAI={() => handleReanalyzeWithAI(activeMaterial.id)}
+              aiReanalyzing={isAiReanalyzing}
+              aiConfigured={db.settings.aiProvider !== 'local' && Boolean(db.settings.aiApiKey.trim())}
               onOpenNotes={() => handleOpenNotes(activeMaterial.id)}
               onQuickCreateActivity={(type, topicIds) =>
                 handleQuickCreateActivity(activeMaterial, type, topicIds)
