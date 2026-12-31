@@ -15,12 +15,6 @@
   5. **Matching Pairs Challenge** (term ↔ definition grid with streak & mistake tracking)
   6. **Short Answer Rubric** (keyword evaluation + manual self-grade override)
   7. **Smart Study Guide** (cheat sheet with reviewed checklist & 1-click topic quiz)
-- **Real Exam Question Bank (1,424 Open-Licensed Human-Written Questions)**:
-  - **Elementary (417)**: 318 authentic Philippine DepEd periodical exam items (*Araling Panlipunan*, *Filipino*, *EsP / Values*) + 99 *AI2 ARC-Easy* Science items.
-  - **Junior High School (312)**: *AI2 ARC-Challenge* + *MMLU High School* Biology, Chemistry, Physics, Math, and World History.
-  - **College / Board Exam (377)**: 60 Philippine LTO Professional Exam items + *MMLU College* Biology, Chemistry, Computer Science, Mathematics, Physics, Economics, and Anatomy.
-  - **Medical School / PLE-Style (318)**: 198 real *MedMCQA* Asian medical board items (AIIMS/NEET-PG with explanations) + 120 real *MedQA* clinical case vignettes.
-  - Regenerate anytime via `node scripts/fetch_exam_bank.mjs`. Works both online (`/api/exam-bank/*`) and offline (`public/data/exam_bank.json`).
 - **End-of-Activity Diagnostics & Persistent Analytics**: Every created activity and completed attempt is saved both **locally (IndexedDB)** and to the **SQLite backend** when signed in. Shows **Where You're Lacking** vs **Strong Topics**, score deltas, answer review filters, **Drill Weak Topics**, **Flashcards from Missed**, CSV export, and JSON backup/restore.
 - **Optional AI Enhancement**: Works 100% free locally without API keys; optionally add your own Gemini or OpenAI key in Settings (kept strictly on your device — never stored on the server).
 

@@ -35,6 +35,7 @@ const STOP_WORDS = new Set([
   'reduced', 'start', 'end', 'left', 'right', 'upper', 'lower', 'mild', 'severe', 'acute',
   'chronic', 'total', 'based', 'shows', 'causes', 'associated', 'related', 'sided', 'wide',
   'narrow', 'deep', 'high', 'low', 'good', 'bad', 'true', 'false', 'center', 'middle',
+  'regular', 'irregular', 'falling', 'rising', 'early', 'late', 'absent', 'present',
 ]);
 
 // Known technical acronyms to preserve casing when formatting titles
@@ -613,8 +614,9 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
 }
 
 /**
- * Priority 3: Fallback auto-split for headingless plain prose OR flattened table notes.
- * NEVER drops short table cells or bullet fragments (< 12 words)!
+ * Priority 3: Smart topic segmentation for headingless prose OR flattened DOCX tables.
+ * Detects real subject transitions (e.g. Auscultation -> ECG -> Arrhythmias -> Congenital defects),
+ * NEVER drops short table cells, and guarantees UNIQUE, descriptive topic titles.
  */
 function segmentPlainProse(text: string): RawSection[] {
   const blocks = text
@@ -622,43 +624,96 @@ function segmentPlainProse(text: string): RawSection[] {
     .map((p) => p.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((p) => p.length > 0);
 
-  // If flattened single-cell DOCX tables produced hundreds of tiny blocks, group lines densely first
   const totalWords = text.split(/\s+/).filter(Boolean).length;
   const avgBlockWords = blocks.length > 0 ? totalWords / blocks.length : totalWords;
-  const units: string[] =
-    avgBlockWords < 8 && blocks.length > 12
-      ? text
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .reduce<string[]>((acc, line, idx) => {
-            // Merge every ~10 table cells / short lines into a cohesive block
-            const bucket = Math.floor(idx / 10);
-            acc[bucket] = acc[bucket] ? `${acc[bucket]}. ${line}` : line;
-            return acc;
-          }, [])
-      : blocks;
+  const isFlattenedTable = avgBlockWords < 8 && blocks.length > 12;
 
-  if (units.length >= 4) {
-    const targetGroups = Math.min(6, Math.max(2, Math.ceil(units.length / 4)));
+  // For flattened DOCX tables, group into cohesive mini-paragraphs at natural header/table-start boundaries
+  let units: string[];
+  if (isFlattenedTable) {
+    const rawLines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    const tableHeaderCue = /^(auscultation|ecg|ekg|arrhythmia|tachycardia|bradycardia|congenital|valvular|murmur|bundle branch|av block|heart block|ischemia|infarction|cardiomyopathy|pericard|introduction|overview|summary|definition|classification|etiology|pathophysiology|diagnosis|management|treatment|complication|formula|theorem|chapter|unit|lesson|topic|part)\b/i;
+    units = [];
+    let cur: string[] = [];
+    for (const line of rawLines) {
+      const startsNewTable =
+        cur.length >= 10 &&
+        line.length <= 42 &&
+        !/[.,;]$/.test(line) &&
+        tableHeaderCue.test(line);
+      if (startsNewTable || cur.length >= 18) {
+        units.push(cur.join('. '));
+        cur = [line];
+      } else {
+        cur.push(line);
+      }
+    }
+    if (cur.length > 0) units.push(cur.join('. '));
+  } else {
+    units = blocks;
+  }
+
+  if (units.length >= 3) {
+    const targetGroups = Math.min(8, Math.max(2, Math.ceil(units.length / (isFlattenedTable ? 3 : 4))));
     const perGroup = Math.ceil(units.length / targetGroups);
-    const autoSections: RawSection[] = [];
+    const rawChunks: string[] = [];
     for (let i = 0; i < units.length; i += perGroup) {
-      const chunk = units.slice(i, i + perGroup).join('\n\n');
-      const kws = extractKeywordsFromText(chunk, new Map(), 2);
+      rawChunks.push(units.slice(i, i + perGroup).join('\n\n'));
+    }
+
+    // Build TF-IDF across chunks so each topic gets its DISTINCT signature keywords (zero duplicate words across titles!)
+    const chunkDf = new Map<string, number>();
+    for (const chunk of rawChunks) {
+      for (const tok of new Set(tokenize(chunk))) {
+        chunkDf.set(tok, (chunkDf.get(tok) ?? 0) + 1);
+      }
+    }
+
+    const usedTitleTokens = new Set<string>();
+    const titleStem = (word: string): string => {
+      const w = word.toLowerCase();
+      if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+      if (w.length > 4 && w.endsWith('es') && /(ch|sh|ss|x|z)es$/.test(w)) return w.slice(0, -2);
+      if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+      return w;
+    };
+    const genericTitleWords = new Set(['wave', 'waves', 'lead', 'leads', 'rate', 'rates', 'line', 'lines', 'beat', 'beats', 'node', 'nodes', 'area', 'areas', 'side', 'sides']);
+    const autoSections: RawSection[] = rawChunks.map((chunk, idx) => {
+      const candidates = extractKeywordsFromText(chunk, chunkDf, 12, rawChunks.length);
+      const uniquePick: string[] = [];
+      for (const kw of candidates) {
+        const stem = titleStem(kw);
+        if (!usedTitleTokens.has(stem) && !genericTitleWords.has(kw.toLowerCase())) {
+          uniquePick.push(kw);
+          usedTitleTokens.add(stem);
+        }
+        if (uniquePick.length === 2) break;
+      }
+      if (uniquePick.length < 2) {
+        for (const kw of candidates) {
+          const stem = titleStem(kw);
+          if (!usedTitleTokens.has(stem)) {
+            uniquePick.push(kw);
+            usedTitleTokens.add(stem);
+          }
+          if (uniquePick.length === 2) break;
+        }
+      }
+      const chosen = uniquePick.length > 0 ? uniquePick : candidates.slice(0, 2);
       const derivedTitle =
-        kws.length > 0
-          ? kws
+        chosen.length > 0
+          ? chosen
               .map((k) => ACRONYM_MAP[k.toLowerCase()] ?? (k.charAt(0).toUpperCase() + k.slice(1)))
               .join(' & ')
-          : `Section ${autoSections.length + 1}`;
-      autoSections.push({
-        key: `auto-${autoSections.length + 1}`,
+          : `Section ${idx + 1}`;
+      return {
+        key: `auto-${idx + 1}`,
         title: derivedTitle,
         content: chunk,
-        order: autoSections.length,
-      });
-    }
+        order: idx,
+      };
+    });
+
     return autoSections;
   }
 

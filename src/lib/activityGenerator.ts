@@ -509,62 +509,62 @@ function formatQuizStem(
 
   if (level === 'elementary') {
     if (style === 0) {
-      if (grammar === 'verb') return { prompt: `Which part or thing ${safeVerbBody}?`, askMode: 'term' };
-      if (grammar === 'cause') return { prompt: `Which result happens ${body}?`, askMode: 'term' };
-      if (grammar === 'clause') return { prompt: `Which answer goes with this clue: ${body}?`, askMode: 'term' };
-      return { prompt: `Read carefully: which word refers to ${body}?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which of the following ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which of the following happens ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which term matches this clue? ${capitalizeFirst(body)}.`, askMode: 'term' };
+      return { prompt: `What do you call ${body}?`, askMode: 'term' };
     }
     if (style === 1) {
       return {
         prompt: pickOne([
-          `Which statement correctly explains ${term}?`,
+          `Which of the following best describes ${term}?`,
           `What is the main role of ${term}?`,
         ]),
         askMode: 'definition',
       };
     }
     if (style === 2) {
-      if (grammar === 'verb') return { prompt: `A student wants to identify what ${safeVerbBody}. Which answer is right?`, askMode: 'term' };
-      if (grammar === 'cause') return { prompt: `Which condition or effect is ${body}?`, askMode: 'term' };
-      if (grammar === 'clause') return { prompt: `A teacher shares this clue: "${capitalizeFirst(body)}." Which word matches it?`, askMode: 'term' };
-      return { prompt: `In class, a student describes ${body}. What is the student talking about?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which part or item ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which result is ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `${capitalizeFirst(body)}. What is being described?`, askMode: 'term' };
+      return { prompt: `Which answer refers to ${body}?`, askMode: 'term' };
     }
     return {
       prompt: siblingTerm
-        ? `Which choice correctly describes ${term} rather than ${siblingTerm}?`
-        : `Which choice best tells about ${term}?`,
+        ? `Which statement correctly describes ${term} rather than ${siblingTerm}?`
+        : `Which statement about ${term} is correct?`,
       askMode: 'definition',
     };
   }
 
   if (level === 'high_school') {
     if (style === 0) {
-      if (grammar === 'verb') return { prompt: `Which structure, term, or process ${safeVerbBody}?`, askMode: 'term' };
-      if (grammar === 'adj') return { prompt: `Which option is BEST described as ${body}?`, askMode: 'term' };
-      if (grammar === 'cause') return { prompt: `Which outcome occurs ${body}?`, askMode: 'term' };
-      if (grammar === 'clause') return { prompt: `Which concept matches this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
-      return { prompt: `Which concept is BEST described as ${body}?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which of the following ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which of the following is ${body}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which of the following occurs ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `${capitalizeFirst(body)}. Which concept does this illustrate?`, askMode: 'term' };
+      return { prompt: `Which of the following refers to ${body}?`, askMode: 'term' };
     }
     if (style === 1) {
       return {
         prompt: pickOne([
-          `Which statement BEST explains ${term}?`,
-          `What is the primary function or significance of ${term}?`,
+          `Which of the following statements best describes ${term}?`,
+          `What is the primary function of ${term}?`,
         ]),
         askMode: 'definition',
       };
     }
     if (style === 2) {
-      if (grammar === 'verb') return { prompt: `During a science or class activity, students need to name what ${safeVerbBody}. Which answer is correct?`, askMode: 'term' };
-      if (grammar === 'adj') return { prompt: `Which of the following is ${body}?`, askMode: 'term' };
-      if (grammar === 'cause') return { prompt: `A class problem presents an effect ${body}. Which term identifies it?`, askMode: 'term' };
-      if (grammar === 'clause') return { prompt: `Which term BEST fits this description: "${capitalizeFirst(body)}."?`, askMode: 'term' };
-      return { prompt: `A teacher gives a situation involving ${body}. Which concept applies BEST?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which structure, term, or process ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which option is best characterized as ${body}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which condition or effect is ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `Which concept best explains the following: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+      return { prompt: `Which concept best fits ${body}?`, askMode: 'term' };
     }
     return {
       prompt: siblingTerm
-        ? `How is ${term} MOST accurately distinguished from ${siblingTerm}?`
-        : `Which statement MOST accurately describes ${term}?`,
+        ? `How does ${term} differ from ${siblingTerm}?`
+        : `Which statement about ${term} is true?`,
       askMode: 'definition',
     };
   }
@@ -576,33 +576,34 @@ function formatQuizStem(
       if (grammar === 'cause') {
         return {
           prompt: isSoundPhenom
-            ? `During cardiac auscultation, a clinician considers pathophysiology ${body}. Which physiologic or auscultatory finding is MOST consistent with this mechanism?`
-            : `${vignette}. Evaluation points to pathophysiology ${body}. Which clinical finding or condition is MOST likely?`,
+            ? `On cardiac auscultation, which of the following findings is ${body}?`
+            : `${vignette}. Which of the following clinical findings is ${body}?`,
           askMode: 'term',
         };
       }
       if (grammar === 'verb') {
         return {
-          prompt: `${vignette}. Pathophysiologic analysis points to a mechanism that ${safeVerbBody}. Which entity is MOST likely involved?`,
+          prompt: `${vignette}. Which of the following mechanisms or structures ${safeVerbBody}?`,
           askMode: 'term',
         };
       }
       if (grammar === 'clause') {
         return {
-          prompt: `${vignette}. Clinical notes state: "${capitalizeFirst(body)}." Which diagnosis or concept is MOST consistent?`,
+          prompt: `${vignette}. ${capitalizeFirst(body)}. Which of the following is the most likely diagnosis or concept?`,
           askMode: 'term',
         };
       }
       return {
-        prompt: `${vignette}. Physical examination and history reveal ${body}. What is the MOST likely identification?`,
+        prompt: `${vignette}. Physical examination reveals ${body}. Which of the following is the most likely identification?`,
         askMode: 'term',
       };
     }
     if (style === 1) {
       return {
         prompt: pickOne([
-          `A patient is assessed for suspected ${term}. Which underlying mechanism or classic finding is MOST expected?`,
-          `In a patient presenting with ${term}, which pathophysiologic mechanism or hallmark finding BEST explains the presentation?`,
+          `Which of the following is most commonly associated with ${term}?`,
+          `${term} is characterized by which of the following?`,
+          `In a patient with ${term}, which of the following mechanisms is most likely involved?`,
         ]),
         askMode: 'definition',
       };
@@ -610,91 +611,93 @@ function formatQuizStem(
     if (style === 2) {
       if (grammar === 'cause') {
         return {
-          prompt: `During ward rounds, an attending notes a clinical finding ${body}. Which identification is MOST consistent with this pathophysiology?`,
+          prompt: isSoundPhenom
+            ? `Which of the following heart sound findings is ${body}?`
+            : `Which of the following clinical findings is most commonly ${body}?`,
           askMode: 'term',
         };
       }
       if (grammar === 'verb') {
         return {
-          prompt: `Which anatomic structure, enzyme, or mechanism ${safeVerbBody}?`,
+          prompt: `Which of the following structures, enzymes, or pathways ${safeVerbBody}?`,
           askMode: 'term',
         };
       }
       if (grammar === 'clause') {
         return {
-          prompt: `During rounds, a case highlights the following: "${capitalizeFirst(body)}." Which concept BEST applies?`,
+          prompt: `${capitalizeFirst(body)}. Which of the following best identifies this clinical concept?`,
           askMode: 'term',
         };
       }
       return {
-        prompt: `${vignette}, with assessment pointing to ${body}. Which clinical concept BEST accounts for this case?`,
+        prompt: `${vignette}, demonstrating ${body}. Which of the following best accounts for this finding?`,
         askMode: 'term',
       };
     }
     return {
       prompt: siblingTerm
-        ? `${vignette}. Your team is narrowing the differential diagnosis between ${term} and ${siblingTerm}. Which mechanism or associated feature MOST specifically favors ${term}?`
-        : `On a clinical shifting exam, which statement MOST accurately characterizes ${term}?`,
+        ? `${vignette}. When differentiating ${term} from ${siblingTerm}, which of the following most specifically favors ${term}?`
+        : `Which of the following statements regarding ${term} is most accurate?`,
       askMode: 'definition',
     };
   }
 
   if (level === 'graduate') {
     if (style === 0 || style === 2) {
-      if (grammar === 'verb') return { prompt: `Which component, mechanism, or layer ${safeVerbBody}?`, askMode: 'term' };
-      if (grammar === 'adj') return { prompt: `Which design element or concept is MOST accurately described as ${body}?`, askMode: 'term' };
-      if (grammar === 'cause') return { prompt: `Which phenomenon occurs ${body}?`, askMode: 'term' };
-      if (grammar === 'clause') return { prompt: `Which concept aligns with this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+      if (grammar === 'verb') return { prompt: `Which of the following mechanisms or components ${safeVerbBody}?`, askMode: 'term' };
+      if (grammar === 'adj') return { prompt: `Which of the following is best characterized as ${body}?`, askMode: 'term' };
+      if (grammar === 'cause') return { prompt: `Which of the following occurs ${body}?`, askMode: 'term' };
+      if (grammar === 'clause') return { prompt: `${capitalizeFirst(body)}. Which underlying principle explains this?`, askMode: 'term' };
       const lead = scenarioLead(domain, subj);
-      return { prompt: `${lead} ${body}. Which underlying principle governs this behavior?`, askMode: 'term' };
+      return { prompt: `${lead} ${body}. Which of the following best governs this behavior?`, askMode: 'term' };
     }
-    if (style === 1) return { prompt: `Which statement MOST rigorously characterizes ${term}?`, askMode: 'definition' };
+    if (style === 1) return { prompt: `Which of the following statements most accurately characterizes ${term}?`, askMode: 'definition' };
     return {
       prompt: siblingTerm
-        ? `When contrasting ${term} with ${siblingTerm}, which property uniquely distinguishes ${term}?`
-        : `Which explanation BEST captures the primary role and constraint of ${term}?`,
+        ? `Compared with ${siblingTerm}, which of the following uniquely distinguishes ${term}?`
+        : `Which of the following best captures the primary role of ${term}?`,
       askMode: 'definition',
     };
   }
 
-  // College / PRC Board-Exam style (PH rigorous standard)
+  // College / PRC Board-Exam style (crisp MMLU / PRC structure — zero fluff)
   if (style === 0) {
-    if (grammar === 'verb') return { prompt: `Which structure, component, or process ${safeVerbBody}?`, askMode: 'term' };
-    if (grammar === 'adj') return { prompt: `Which of the following is BEST characterized as ${body}?`, askMode: 'term' };
-    if (grammar === 'cause') return { prompt: `Which phenomenon occurs ${body}?`, askMode: 'term' };
-    if (grammar === 'clause') return { prompt: `Which concept corresponds to this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
-    return { prompt: `Which concept is MOST accurately described as ${body}?`, askMode: 'term' };
+    if (grammar === 'verb') return { prompt: `Which of the following ${safeVerbBody}?`, askMode: 'term' };
+    if (grammar === 'adj') return { prompt: `Which of the following is ${body}?`, askMode: 'term' };
+    if (grammar === 'cause') return { prompt: `Which of the following occurs ${body}?`, askMode: 'term' };
+    if (grammar === 'clause') return { prompt: `${capitalizeFirst(body)}. Which of the following concepts does this describe?`, askMode: 'term' };
+    return { prompt: `Which of the following refers to ${body}?`, askMode: 'term' };
   }
   if (style === 1) {
     return {
       prompt: pickOne([
-        `Which statement BEST characterizes ${term}?`,
-        `What is the primary role or defining feature of ${term}?`,
-        `Which option MOST accurately describes ${term}?`,
+        `Which of the following best describes ${term}?`,
+        `Which of the following statements about ${term} is true?`,
+        `${term} ${isPluralSubject(term) ? 'are' : 'is'} best characterized as which of the following?`,
       ]),
       askMode: 'definition',
     };
   }
   if (style === 2) {
     if (grammar === 'verb') {
-      return { prompt: `In a practical problem involving ${subj}, which component or process ${safeVerbBody}?`, askMode: 'term' };
+      return { prompt: `In ${subj}, which component or process ${safeVerbBody}?`, askMode: 'term' };
     }
     if (grammar === 'adj') {
-      return { prompt: `Which tool, component, or concept is ${body}?`, askMode: 'term' };
+      return { prompt: `Which of the following is best suited when a system must be ${body}?`, askMode: 'term' };
     }
     if (grammar === 'cause') {
-      return { prompt: `In an applied scenario, an effect occurs ${body}. Which outcome is MOST expected?`, askMode: 'term' };
+      return { prompt: `Which of the following outcomes is most directly ${body}?`, askMode: 'term' };
     }
     if (grammar === 'clause') {
-      return { prompt: `Which concept BEST matches this statement: "${capitalizeFirst(body)}."?`, askMode: 'term' };
+      return { prompt: `${capitalizeFirst(body)}. Which of the following best identifies this concept?`, askMode: 'term' };
     }
     const lead = scenarioLead(domain, subj);
-    return { prompt: `${lead} ${body}. Which concept BEST applies to this situation?`, askMode: 'term' };
+    return { prompt: `${lead} ${body}. Which of the following applies?`, askMode: 'term' };
   }
   return {
     prompt: siblingTerm
-      ? `Compared with ${siblingTerm}, which description MOST specifically applies to ${term}?`
-      : `Which description MOST precisely distinguishes ${term} within ${subj}?`,
+      ? `${term} ${isPluralSubject(term) ? 'differ' : 'differs'} from ${siblingTerm} in that ${isPluralSubject(term) ? 'they' : 'it'}:`
+      : `Which of the following statements most accurately characterizes ${term}?`,
     askMode: 'definition',
   };
 }
@@ -714,6 +717,8 @@ function buildQuizItems(
   const fallbackTerms = Array.from(new Set(allMaterialTopics.flatMap((t) => t.keywords)));
   const domain = detectDomain(allMaterialTopics);
   const items: QuizQuestion[] = [];
+  const maxNegativeItems = Math.max(1, Math.floor(limit * 0.2));
+  let negativeItemsAdded = 0;
 
   for (let i = 0; i < pool.length; i++) {
     const { def, topic } = pool[i];
@@ -730,6 +735,47 @@ function buildQuizItems(
         p.def.term.toLowerCase() !== def.term.toLowerCase()
     );
     const sibling = siblings.length > 0 ? pickOne(siblings) : undefined;
+    // Authentic MedMCQA / PRC / MMLU "Which of the following statements is NOT true?" (capped at ~20% of quiz)
+    // Uses 3 verified TRUE statements from sibling concepts + 1 deliberately SWAPPED FALSE statement — 100% unambiguous key!
+    if (
+      level !== 'elementary' &&
+      negativeItemsAdded < maxNegativeItems &&
+      distractorPool.length >= 4 &&
+      Math.random() < 0.22
+    ) {
+      const truePeers = shuffle(
+        distractorPool.filter(
+          (p) => p.def.id !== def.id && !areNearDuplicates(p.def.term, def.term)
+        )
+      ).slice(0, 4);
+      if (truePeers.length === 4) {
+        const swappedDef = truePeers[3].def;
+        const falseStatement = buildGrammaticalStatement(def.term, swappedDef.definition);
+        const trueStatements = truePeers
+          .slice(0, 3)
+          .map((p) => buildGrammaticalStatement(p.def.term, p.def.definition));
+        const options = shuffle([falseStatement, ...trueStatements]);
+        items.push({
+          id: uid('q'),
+          kind: 'quiz',
+          topicId: topic.id,
+          topicTitle: topic.title,
+          difficulty: 'challenge',
+          prompt:
+            level === 'medical_school'
+              ? 'Which of the following statements is NOT true?'
+              : 'Which of the following statements is FALSE?',
+          options,
+          correctIndex: options.indexOf(falseStatement),
+          explanation: `False: ${falseStatement} That description actually belongs to ${swappedDef.term}. Correctly, ${buildGrammaticalStatement(def.term, def.definition)}`,
+          hint: 'Evaluate each statement individually for a mismatched term and description.',
+          sourceTerm: def.term,
+        });
+        negativeItemsAdded += 1;
+        continue;
+      }
+    }
+
     // Randomize Bloom question angle on EVERY generation (never locked to i % 4)
     const style = Math.floor(Math.random() * 4);
     const { prompt, askMode } = formatQuizStem(
@@ -1099,10 +1145,11 @@ function buildShortAnswerItems(
   const pool = sampleRandomAcrossTopics(getAllDefs(topics), (e) => e.def.term, excludeSourceTerms);
   const items: ShortAnswerItem[] = pool.map(({ def, topic }) => {
     const subj = cleanChapterLabel(topic.title);
-    const be = isPluralSubject(def.term) ? 'are' : 'is';
+    const plural = isPluralSubject(def.term);
+    const be = plural ? 'are' : 'is';
     const inSubj = isGenericTopicTitle(subj) ? '' : ` in ${subj}`;
     const prompts = [
-      `Briefly explain what ${def.term} ${be} and how it functions${inSubj}.`,
+      `Briefly explain what ${def.term} ${be} and how ${plural ? 'they function' : 'it functions'}${inSubj}.`,
       `In one or two concise sentences, explain the significance of ${def.term}.`,
       `How would you distinguish ${def.term} from closely related concepts${inSubj}?`,
     ];

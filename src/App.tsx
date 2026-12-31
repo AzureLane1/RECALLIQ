@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Award,
   BarChart3,
   BookOpen,
   CheckCircle2,
@@ -63,7 +62,6 @@ import { AnalyticsView, SettingsView } from './components/InsightsViews';
 import { ActivityPlayer } from './components/ActivityPlayer';
 import { EndReportView } from './components/EndReportView';
 import { NotesView } from './components/NotesView';
-import { ExamBankView } from './components/ExamBankView';
 import {
   CreateActivityModal,
   type CreateActivityPayload,
@@ -791,7 +789,6 @@ export default function App() {
     { id: 'dashboard', label: 'Home', shortLabel: 'Home', icon: Home },
     { id: 'upload', label: 'Upload & Analyze', shortLabel: 'Upload', icon: UploadCloud },
     { id: 'library', label: 'Study Library', shortLabel: 'Library', icon: FolderOpen },
-    { id: 'exambank', label: 'Exam Bank', shortLabel: 'Exams', icon: Award },
     { id: 'activities', label: 'Saved Activities', shortLabel: 'Activities', icon: Layers },
     {
       id: 'analytics',
@@ -804,8 +801,8 @@ export default function App() {
 
   // Bottom nav keeps max 5 crisp thumb targets on Android
   const mobileNavItems = isAdmin
-    ? navItems.filter((n) => ['admin', 'dashboard', 'upload', 'exambank', 'analytics'].includes(n.id))
-    : navItems.filter((n) => ['dashboard', 'upload', 'exambank', 'activities', 'analytics'].includes(n.id));
+    ? navItems.filter((n) => ['admin', 'dashboard', 'upload', 'activities', 'analytics'].includes(n.id))
+    : navItems.slice(0, 5);
 
   const isNavActive = (id: NavRoute) => {
     if (route === id) return true;
@@ -1042,13 +1039,6 @@ export default function App() {
                 handleUpdateFigureCaption(activeMaterial.id, fid, cap)
               }
               onQuizTopic={(tid) => handleQuickCreateActivity(activeMaterial, 'quiz', [tid])}
-              onNotify={notify}
-            />
-          ) : null}
-
-          {route === 'exambank' ? (
-            <ExamBankView
-              onStartExam={(act) => addAndLaunchActivity(act)}
               onNotify={notify}
             />
           ) : null}
