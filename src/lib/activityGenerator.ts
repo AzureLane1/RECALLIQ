@@ -149,7 +149,10 @@ function capitalizeFirst(s: string): string {
 function fixWrapAndNoise(s: string): string {
   return s
     .replace(/([a-zA-Z])-\s+([a-z]{2,})/g, '$1-$2')
-    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]|\uFE0E|\uFE0F/gu, '')
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}\u2B50]|\uFE0E|\uFE0F/gu, '')
+    .replace(/\bresult\s+to\b/gi, 'results in')
+    .replace(/\bresults\s+to\b/gi, 'results in')
+    .replace(/\bresulting\s+to\b/gi, 'resulting in')
     .replace(/\s+and can be downloaded from\s+https?:\/\/\S+/gi, '')
     .replace(/\s+hosted at\s+https?:\/\/\S+/gi, '')
     .replace(/\.{2,}/g, '.')
@@ -177,7 +180,7 @@ function isGenericTopicTitle(title: string): boolean {
 }
 
 function containsCodeOrUrl(text: string): boolean {
-  return /https?:\/\/|www\.|\/\/[a-z0-9.-]+\.[a-z]{2,}|\$[a-zA-Z_]\w*|\\n|;\s*\}|==\s*"|!=\s*"|\bvoid\s+\w+\(|\bSerial\.|\bdigitalWrite|\banalogRead|\bfunction\s+\w+\(\)|#include|\bin this book\b|\bcomplete url\b|\bquery string\b|\bhosted at\b|\bscript tag\b|\bcode \(arduino\)\b|\bgoogleapis\b/i.test(
+  return /https?:\/\/|www\.|\/\/[a-z0-9.-]+\.[a-z]{2,}|<[a-z/!][^>]*>|<\?php|\bcreate table\b|\bselect\s+.+\s+from\b|\binsert into\b|\$[a-zA-Z_]\w*|\\n|;\s*\}|==\s*"|!=\s*"|\bvoid\s+\w+\(|\bSerial\.|\bdigitalWrite|\banalogRead|\bfunction\s+\w+\(\)|#include|\bin this book\b|\bcomplete url\b|\bquery string\b|\bhosted at\b|\bscript tag\b|\bcode \(arduino\)\b|\bgoogleapis\b|[\u2B50\u2705\u26D4]|\blook at lead\b|[<≤≥>]\s*\d+\s*:/i.test(
     text
   );
 }
@@ -254,18 +257,105 @@ function classifyDefinitionGrammar(body: string): DefGrammar {
   return 'noun';
 }
 
+const WEAK_FLASHCARD_TERMS = new Set([
+  'absence', 'presence', 'vibration', 'vibrations', 'delay', 'expedite', 'failure', 'loss', 'gain',
+  'depression', 'elevation', 'change', 'changes', 'finding', 'findings', 'result', 'results',
+  'lead', 'leads', 'rate', 'rates', 'topic', 'topics', 'broker', 'schedule', 'parking', 'script',
+  'provides', 'provide', 'longitude', 'latitude', 'physiologically', 'pulmonary', 'cardiac',
+  'ventricular', 'atrial', 'systemic', 'sinus', 'normal', 'abnormal', 'required', 'conditional',
+  'isolated', 'complete', 'partial', 'severe', 'mild', 'acute', 'chronic', 'block', 'pause',
+  'node', 'valve', 'valves', 'wave', 'waves', 'sound', 'sounds', 'sensor', 'device', 'button',
+  'message', 'string', 'array', 'object', 'server', 'client', 'folder', 'project', 'widget',
+  'remote', 'local', 'global', 'custom', 'standard', 'digital', 'analog', 'internal', 'external',
+  'upper', 'lower', 'mobile', 'static', 'dynamic', 'public', 'private', 'simple', 'basic', 'main',
+]);
+
+function singularizeLeadingVerb(body: string): string {
+  return body
+    .replace(/^synthesizes\b/i, 'synthesize')
+    .replace(/^produces\b/i, 'produce')
+    .replace(/^generates\b/i, 'generate')
+    .replace(/^contains\b/i, 'contain')
+    .replace(/^breaks\b/i, 'break')
+    .replace(/^converts\b/i, 'convert')
+    .replace(/^modifies\b/i, 'modify')
+    .replace(/^unwinds\b/i, 'unwind')
+    .replace(/^copies\b/i, 'copy')
+    .replace(/^oxidizes\b/i, 'oxidize')
+    .replace(/^builds\b/i, 'build')
+    .replace(/^moves\b/i, 'move')
+    .replace(/^divides\b/i, 'divide')
+    .replace(/^executes\b/i, 'execute')
+    .replace(/^selects\b/i, 'select')
+    .replace(/^assigns\b/i, 'assign')
+    .replace(/^maps\b/i, 'map')
+    .replace(/^regulates\b/i, 'regulate')
+    .replace(/^controls\b/i, 'control')
+    .replace(/^coordinates\b/i, 'coordinate')
+    .replace(/^prevents\b/i, 'prevent')
+    .replace(/^enables\b/i, 'enable')
+    .replace(/^allows\b/i, 'allow')
+    .replace(/^provides\b/i, 'provide')
+    .replace(/^creates\b/i, 'create')
+    .replace(/^sends\b/i, 'send')
+    .replace(/^receives\b/i, 'receive')
+    .replace(/^measures\b/i, 'measure')
+    .replace(/^captures\b/i, 'capture')
+    .replace(/^transmits\b/i, 'transmit')
+    .replace(/^schedules\b/i, 'schedule')
+    .replace(/^interrupts\b/i, 'interrupt')
+    .replace(/^eliminates\b/i, 'eliminate')
+    .replace(/^improves\b/i, 'improve')
+    .replace(/^lowers\b/i, 'lower')
+    .replace(/^accelerates\b/i, 'accelerate')
+    .replace(/^separates\b/i, 'separate')
+    .replace(/^absorbs\b/i, 'absorb')
+    .replace(/^fixes\b/i, 'fix')
+    .replace(/^pumps\b/i, 'pump')
+    .replace(/^collects\b/i, 'collect')
+    .replace(/^monitors\b/i, 'monitor')
+    .replace(/^tracks\b/i, 'track')
+    .replace(/^processes\b/i, 'process')
+    .replace(/^protects\b/i, 'protect')
+    .replace(/^supports\b/i, 'support')
+    .replace(/^handles\b/i, 'handle')
+    .replace(/^runs\b/i, 'run')
+    .replace(/^operates\b/i, 'operate')
+    .replace(/^helps\b/i, 'help')
+    .replace(/^carries\b/i, 'carry')
+    .replace(/^makes\b/i, 'make')
+    .replace(/^grows\b/i, 'grow')
+    .replace(/^keeps\b/i, 'keep')
+    .replace(/^holds\b/i, 'hold')
+    .replace(/^gives\b/i, 'give')
+    .replace(/^takes\b/i, 'take')
+    .replace(/^forms\b/i, 'form')
+    .replace(/^causes\b/i, 'cause')
+    .replace(/^works\b/i, 'work')
+    .replace(/^anchors\b/i, 'anchor')
+    .replace(/^feeds\b/i, 'feed')
+    .replace(/^fights\b/i, 'fight')
+    .replace(/^digests\b/i, 'digest')
+    .replace(/^filters\b/i, 'filter')
+    .replace(/^uses\b/i, 'use')
+    .replace(/^stores\b/i, 'store');
+}
+
 function buildGrammaticalStatement(term: string, rawDef: string): string {
-  const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(rawDef)));
+  const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(rawDef)))
+    .replace(/^resulting\s+(?:in|to)\b/i, isPluralSubject(term) ? 'result in' : 'results in')
+    .replace(/^leading\s+to\b/i, isPluralSubject(term) ? 'lead to' : 'leads to')
+    .replace(/^causing\b/i, isPluralSubject(term) ? 'cause' : 'causes');
   const grammar = classifyDefinitionGrammar(body);
   const plural = isPluralSubject(term);
   const be = plural ? 'are' : 'is';
   const wasWere = plural ? 'were' : 'was';
   const ref = plural ? 'refer to' : 'refers to';
   const verbBody = plural
-    ? body
+    ? singularizeLeadingVerb(body)
     : body.replace(/^capture\b/i, 'captures').replace(/^select\b/i, 'selects');
 
-  if (grammar === 'verb') return `${term} ${verbBody}.`;
+  if (grammar === 'verb' || /^results?\s+in\b|^leads?\s+to\b/i.test(body)) return `${term} ${verbBody}.`;
   if (grammar === 'passive') return `${term} ${wasWere} ${body}.`;
   if (grammar === 'cause' || grammar === 'adj') return `${term} ${be} ${body}.`;
   if (grammar === 'clause') return `${term}: ${capitalizeFirst(body)}.`;
@@ -912,15 +1002,30 @@ function buildFlashcardItems(
     if (difficultyFilter !== 'all' && def.difficulty !== difficultyFilter && pool.length >= 6) {
       continue;
     }
+    if (WEAK_FLASHCARD_TERMS.has(def.term.toLowerCase())) continue;
     const subj = cleanChapterLabel(topic.title);
+    const body = lowerFirst(stripTrailingPeriod(cleanDefinitionBody(def.definition)));
+    const grammar = classifyDefinitionGrammar(body);
+    const isMedCause =
+      grammar === 'cause' &&
+      /^(due to|secondary to|caused by)/i.test(body);
+    const isConGen =
+      /\b(defect|atresia|stenosis|coarctation|tetralogy|tapvr|dorv|hlhs|arch|valve|syndrome|block|arrhythmia|tachycardia|bradycardia|arrest|pause|hyperkalemia|hypokalemia|pericarditis)\b/i.test(
+        def.term
+      );
+    const front = isMedCause
+      ? `What is the underlying mechanism or cause of ${def.term}?`
+      : isConGen
+        ? `${def.term}: describe its defining features, pathophysiology, or key defect.`
+        : def.term;
     items.push({
       id: uid('fc'),
       kind: 'flashcards',
       topicId: topic.id,
       topicTitle: topic.title,
       difficulty: def.difficulty,
-      front: def.term,
-      back: def.definition,
+      front,
+      back: formatDisplayOption(def.definition, 'definition'),
       hint: `Topic: ${subj} · Starts with "${def.term[0].toUpperCase()}"`,
       example:
         def.sentence && def.sentence.length > def.definition.length + 10
@@ -931,21 +1036,62 @@ function buildFlashcardItems(
   }
 
   if (items.length < limit) {
+    const seenFronts = new Set(items.map((it) => it.front.toLowerCase()));
     for (const topic of shuffle(topics)) {
       for (const fact of shuffle(topic.facts)) {
-        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(fact.text)) continue;
+        const cleanFact = fixWrapAndNoise(fact.text);
+        if (cleanFact.length < 28 || cleanFact.length > 220) continue;
+        if (containsCodeOrUrl(cleanFact)) continue;
+        if (/\.{3,}|\b(figure|table|listing|chapter|section)\s+\d+|\blook at\b|\bnot required in\b|\bconditional:/i.test(cleanFact)) {
+          continue;
+        }
+        // Build meaningful active-recall Q&A cards from real Subject -> Relation/Verb -> Predicate structure
+        // NEVER emit generic "Explain the role or significance of <random word>."!
+        const relCard = cleanFact.match(
+          /^([A-Z][A-Za-z0-9()/\s'-]{2,48}?)\s+(results? in|leads? to|causes?|prevents?|enables?|allows?|produces?|converts?|regulates?|controls?|requires?|consists? of|occurs? when|is caused by|is due to|is secondary to|is characterized by)\s+(.{10,180})\.?$/
+        );
+        if (!relCard) continue;
+        const subject = relCard[1].trim();
+        const verb = relCard[2].toLowerCase();
+        const predicate = capitalizeFirst(relCard[3].trim().replace(/\.$/, '')) + '.';
+        if (WEAK_FLASHCARD_TERMS.has(subject.toLowerCase())) continue;
+        if (/^(this|that|these|those|it|they|there|here|in|on|at|for|with|as|when|if|you|we|the\s+first|the\s+second|the\s+next|one|some|many|most)\b/i.test(subject)) {
+          continue;
+        }
+        const front =
+          /results? in|leads? to/i.test(verb)
+            ? `What does ${subject} result in?`
+            : /causes?/i.test(verb)
+              ? `What does ${subject} cause?`
+              : /is caused by|is due to|is secondary to/i.test(verb)
+                ? `What is the underlying cause of ${subject}?`
+                : /is characterized by/i.test(verb)
+                  ? `What characterizes ${subject}?`
+                  : /consists? of/i.test(verb)
+                    ? `What components make up ${subject}?`
+                    : /requires?/i.test(verb)
+                      ? `What is required for ${subject}?`
+                      : `How does ${subject} act, and what is its key effect?`;
+
+        const key = front.toLowerCase();
+        if (seenFronts.has(key)) continue;
+        seenFronts.add(key);
+
         items.push({
           id: uid('fc'),
           kind: 'flashcards',
           topicId: topic.id,
           topicTitle: topic.title,
           difficulty: fact.difficulty,
-          front: `Explain the role or significance of ${fact.keyTerm}.`,
-          back: fact.text,
-          hint: `Think about how it connects to ${cleanChapterLabel(topic.title)}.`,
-          sourceTerm: fact.keyTerm,
+          front,
+          back: predicate,
+          hint: `Think about how ${subject} behaves in ${cleanChapterLabel(topic.title)}.`,
+          example: cleanFact,
+          sourceTerm: subject,
         });
+        if (items.length >= limit) break;
       }
+      if (items.length >= limit) break;
     }
   }
 
@@ -1005,7 +1151,7 @@ function buildTrueFalseItems(
       for (const fact of shuffle(topic.facts)) {
         const cleanFact = fixWrapAndNoise(fact.text);
         if (containsCodeOrUrl(cleanFact)) continue;
-        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(cleanFact)) continue;
+        if (/\.{3,}|•|\b(figure|table|listing|chapter|section)\s+\d+|\b(you can|you will|you are|you have|your |make sure|ensure that|once the|next you|this script|finally,|code\s*\()/i.test(cleanFact)) continue;
         if (!/\b(is|are|was|were|has|have|had|can|will|causes?|produces?|results?|leads?|occurs?|prevents?|allows?|enables?|generates?|synthesizes?|uses?|carries?|stores?|controls?|regulates?|contains?|divides?|executes?|absorbs?|makes?|grows?)\b/i.test(cleanFact)) continue;
         items.push({
           id: uid('tf'),
@@ -1073,7 +1219,7 @@ function buildFillBlankItems(
         const cleanFact = fixWrapAndNoise(fact.text);
         if (!fact.keyTerm || fact.keyTerm.length < 3) continue;
         if (containsCodeOrUrl(cleanFact)) continue;
-        if (/\.{3,}|\b(figure|table|listing)\s+\d+/i.test(cleanFact)) continue;
+        if (/\.{3,}|•|\b(figure|table|listing|chapter|section)\s+\d+|\b(you can|you will|you are|you have|your |make sure|ensure that|once the|next you|this script|finally,|code\s*\()/i.test(cleanFact)) continue;
         const re = new RegExp(`(?<![./\\-])\\b${escapeRegExp(fact.keyTerm)}\\b(?![./\\-])`, 'i');
         const match = cleanFact.match(re);
         if (!match) continue;

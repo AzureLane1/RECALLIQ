@@ -810,11 +810,11 @@ function estimateDifficulty(text: string): Difficulty {
   return 'foundational';
 }
 
-const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false|details|detail|description|overview|summary|result|results|output|input|code|understanding|initiating|continue|whenever|schedule|view|specify|disorder|condition|disease|problem|issue|item|thing|stuff|not|never|always|already|almost|often|usually|changes|change|update|updates|next|previous|below|above)\b/i;
+const TERM_BAD_START = /^(if|when|while|since|next|then|first|second|third|finally|now|here|there|once|after|before|because|although|though|however|therefore|thus|hence|moreover|furthermore|instead|meanwhile|otherwise|unless|until|whether|as|so|also|just|even|only|both|each|every|some|many|most|several|all|any|no|none|one|two|three|for|from|into|with|without|within|under|over|between|through|during|around|against|about|above|below|across|behind|beyond|make|take|give|keep|put|let|set|get|use|using|click|select|open|connect|disconnect|download|install|upload|check|uncheck|verify|ensure|avoid|run|press|hold|drag|drop|look|notice|remember|note|tip|warning|caution|important|example|figure|fig|listing|table|step|chapter|section|contents|part|unit|page|slide|you|your|yours|we|our|ours|they|their|he|she|it|its|this|that|these|those|what|which|who|whom|whose|where|why|how|such|like|unlike|similar|different|another|other|center|left|right|top|bottom|yes|true|false|details|detail|description|overview|summary|result|results|output|input|code|understanding|initiating|continue|whenever|schedule|view|specify|disorder|condition|disease|problem|issue|item|thing|stuff|not|never|always|already|almost|often|usually|changes|change|update|updates|previous|completely|partially|narrowed|narrowing|occluded|discontinuity|communication|single common|aortic narrowing|hypoplastic left ventricle|both great|all pulmonary|screen requirements|data coming|trigger)\b/i;
 
-const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to|in this|this section|same as|listing|figure|chapter|action|reminding)\b/i;
+const TERM_BAD_INTERNAL = /\b(you|your|yours|will|would|could|should|shall|must|might|can|may|does|did|have|has|had|been|being|was|were|isn't|aren't|don't|doesn't|didn't|won't|if|when|while|because|although|though|however|therefore|that|which|where|whose|who|make sure|need to|want to|going to|able to|try to|in this|this section|this app|this project|for this|all other|same as|listing|figure|chapter|action|reminding|coming from|options|uncheck|requirements)\b/i;
 
-const TERM_BAD_END = /\b(is|are|was|were|be|been|to|of|in|on|at|by|for|with|from|the|a|an|and|or|but|as|that|this|these|those|it|its|if|then|than|not|no|unless|until|every|each|data|section|process|code)$/i;
+const TERM_BAD_END = /\b(is|are|was|were|be|been|to|of|in|on|at|by|for|with|from|the|a|an|and|or|but|as|that|this|these|those|it|its|they|them|he|she|we|us|if|then|than|not|no|unless|until|every|each|data|section|process|code|app|project|options)\b$/i;
 
 function dedupeRepeatedWords(phrase: string): string {
   const words = phrase.trim().split(/\s+/);
@@ -837,13 +837,77 @@ function fixPdfLineWrapArtifacts(text: string): string {
     .trim();
 }
 
+const WEAK_STANDALONE_TERMS = new Set([
+  'absence', 'presence', 'vibration', 'vibrations', 'delay', 'expedite', 'failure', 'loss', 'gain',
+  'depression', 'elevation', 'inversion', 'change', 'changes', 'finding', 'findings', 'result',
+  'results', 'outcome', 'outcomes', 'effect', 'effects', 'mechanism', 'mechanisms', 'function',
+  'functions', 'purpose', 'benefit', 'benefits', 'advantage', 'disadvantage', 'feature', 'features',
+  'factor', 'factors', 'cause', 'causes', 'reason', 'reasons', 'response', 'condition', 'conditions',
+  'problem', 'problems', 'issue', 'issues', 'action', 'actions', 'method', 'methods', 'technique',
+  'approach', 'pattern', 'patterns', 'sequence', 'structure', 'structures', 'component', 'components',
+  'element', 'elements', 'stage', 'stages', 'phase', 'phases', 'level', 'levels', 'point', 'points',
+  'rate', 'rates', 'lead', 'leads', 'wave', 'waves', 'topic', 'topics', 'broker', 'schedule',
+  'parking', 'script', 'scripts', 'provides', 'provide', 'longitude', 'latitude', 'sensor', 'sensors',
+  'device', 'devices', 'button', 'buttons', 'message', 'messages', 'string', 'strings', 'array',
+  'object', 'server', 'client', 'folder', 'project', 'tutorial', 'widget', 'widgets', 'chart',
+  'graph', 'screen', 'icon', 'link', 'site', 'line', 'lines', 'port', 'ports', 'loop', 'setup',
+  'flow', 'flows', 'role', 'roles', 'task', 'tasks', 'item', 'items', 'area', 'areas', 'side',
+  'sides', 'block', 'pause', 'onset', 'sequalae', 'sequelae', 'disease', 'syndrome', 'disorder',
+  'valve', 'valves', 'murmur', 'murmurs', 'sound', 'sounds', 'complex', 'interval', 'segment',
+  'pulmonary', 'cardiac', 'ventricular', 'atrial', 'arterial', 'venous', 'systemic', 'sinus',
+  'physiologically', 'clinical', 'normal', 'abnormal', 'isolated', 'required', 'conditional',
+  'complete', 'partial', 'severe', 'mild', 'acute', 'chronic', 'primary', 'secondary', 'initial',
+  'final', 'early', 'late', 'increase', 'decrease', 'increased', 'decreased', 'reduced', 'high',
+  'low', 'wide', 'narrow', 'deep', 'tall', 'sharp', 'flat', 'slow', 'fast', 'regular', 'irregular',
+  'look', 'note', 'check', 'view', 'click', 'select', 'open', 'type', 'types', 'name', 'list',
+]);
+
+function isGoodKeyTerm(raw: string, knownDefTerms?: Set<string>): boolean {
+  const t = raw.trim().replace(/[.,;:!?]+$/, '');
+  if (t.length < 3 || t.length > 48) return false;
+  const lower = t.toLowerCase();
+  // Always allow terms that came from validated DefinitionPairs
+  if (knownDefTerms?.has(lower)) return true;
+  if (STOP_WORDS.has(lower) || WEAK_STANDALONE_TERMS.has(lower)) return false;
+  if (/^[a-z]+(ly|ing|ed|es|ize|ify)$/i.test(t) && t.split(/\s+/).length === 1) return false;
+  if (TERM_BAD_START.test(t) || TERM_BAD_END.test(t)) return false;
+  if (/[<>{}[\]=;$@#%^&*+~`"'\\|!?]/.test(t)) return false;
+  // Require either a known acronym/proper term or a multi-word noun phrase
+  const words = t.split(/\s+/);
+  if (words.length === 1) {
+    if (ACRONYM_MAP[lower]) return true;
+    if (/^[A-Z]{2,6}$/.test(t)) return true; // TOF, VSD, ASD, PDA, HLHS, QRS, ECG, MQTT, SQL
+    // Reject vague standalone lowercase nouns
+    if (/^[a-z]+$/.test(t) && t.length < 7) return false;
+    // Even longer single lowercase words must not be generic adjectives/abstract nouns
+    if (/(tion|sion|ment|ness|ity|ance|ence|able|ible|ical|ous|ive)$/i.test(t) && !/^[A-Z]/.test(t)) {
+      return false;
+    }
+  }
+  return /[a-zA-Z]{2,}/.test(t);
+}
+
+function normalizeReviewerGrammar(text: string): string {
+  return text
+    .replace(/\bresult\s+to\b/gi, 'results in')
+    .replace(/\bresults\s+to\b/gi, 'results in')
+    .replace(/\bresulting\s+to\b/gi, 'resulting in')
+    .replace(/\bresulted\s+to\b/gi, 'resulted in')
+    .replace(/\s*\u2B50\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isGoodTerm(raw: string): boolean {
   const cleaned = dedupeRepeatedWords(
-    raw.trim().replace(/^[•\-*\d.)\s]+/, '').replace(/[*:_]+$/g, '')
+    raw
+      .trim()
+      .replace(/^[\u2B50•\-*\d.)\s]+/, '')
+      .replace(/[*:_]+$/g, '')
   );
-  if (cleaned.length < 3 || cleaned.length > 44) return false;
+  if (cleaned.length < 3 || cleaned.length > 56) return false;
   const words = cleaned.split(/\s+/);
-  if (words.length > 4) return false;
+  if (words.length > 7) return false;
   if (!/^[A-Z]/.test(cleaned) && !/^(mRNA|tRNA|rRNA|iOS|iPhone|iPad|pH|cDNA|eMMC)\b/.test(cleaned)) {
     return false;
   }
@@ -852,6 +916,7 @@ function isGoodTerm(raw: string): boolean {
   if (TERM_BAD_END.test(cleaned)) return false;
   if (/[<>{}[\]=;$@#%^&*+~`"'\\|!?]/.test(cleaned)) return false;
   if (/\d{3,}/.test(cleaned)) return false;
+  if (words.length === 1 && WEAK_STANDALONE_TERMS.has(cleaned.toLowerCase())) return false;
   if (STOP_WORDS.has(cleaned.toLowerCase())) return false;
   return /[a-zA-Z]{2,}/.test(cleaned);
 }
@@ -860,7 +925,7 @@ function cleanTerm(raw: string): string {
   return dedupeRepeatedWords(
     raw
       .trim()
-      .replace(/^[•\-*]\s*/, '')
+      .replace(/^[\u2B50•\-*]\s*/, '')
       .replace(/^\*\*|\*\*$/g, '')
       .replace(/\s+/g, ' ')
       .replace(/[:.,;]+$/, '')
@@ -875,16 +940,17 @@ function isCompleteCleanDefinition(def: string): boolean {
   if (/^(what|when|where|why|how|which|who|should|could|would|do|does|did|is|are|can)\b/i.test(d)) {
     return false; // It's a question, not a definition
   }
-  if (/\b(listing\s+\d|figure\s+\d|fig\.\s*\d|table\s+\d|chapter\s+\d|section\s+\d|this section|in later sections|in earlier sections|you will see|in this case|the same as|see above|see below|click here|already an|as well\b|view a list|specify what|next three buttons|in arduino code only)\b/i.test(d)) {
+  if (/\b(listing\s+\d|figure\s+\d|fig\.\s*\d|table\s+\d|chapter\s+\d|section\s+\d|this section|in later sections|in earlier sections|you will see|in this case|the same as|see above|see below|click here|already an|as well\b|view a list|specify what|next three buttons|in arduino code only|look at lead|create table sql)\b/i.test(d)) {
     return false;
   }
-  if (/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu.test(d)) return false;
+  if (/[\u2600-\u27BF\u{1F300}-\u{1FAFF}\u2B50]/gu.test(d)) return false;
+  if (/<[a-z/!][^>]*>|<\?php/i.test(d)) return false;
   // Reject sentences clearly cut off at a PDF line wrap (ending in dangling article/prep/adj)
   if (/\b(the|a|an|of|to|in|on|at|by|for|with|from|and|or|but|that|which|who|whom|whose|this|these|those|their|your|its|through|across|during|within|without|between|under|over|into|onto|upon|about|as|per|via|than|then|standard|custom|human|different|various|certain|new|old|other|each|every|all|any|some|many|more|most|not|be|is|are|was|were|will|would|can|should|must|remote|local|global|external|internal|digital|analog|primary|secondary|required|following)\.?$/i.test(d)) {
     return false;
   }
-  // Reject broken dangling gerund fragments or positional lead-ins
-  if (/^(always|also|just|even|still|only|actually|basically|simply|usually|normally|typically|often|sometimes|expediting|including|using|being|seen in|done in|the next|in arduino code)\b/i.test(d)) {
+  // Reject broken dangling gerund fragments, positional lead-ins, or UI imperative instructions
+  if (/^(always|also|just|even|still|only|actually|basically|simply|usually|normally|typically|often|sometimes|expediting|including|using|being|seen in|done in|the next|in arduino code|select how|click |tap |press |uncheck |check |enter |type |not required for|very simple|in string format)\b/i.test(d)) {
     return false;
   }
   if (d.split(/\s+/).length < 4) return false;
@@ -897,10 +963,12 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
 
   const addDef = (rawTerm: string, rawDef: string, sentence: string) => {
     const term = cleanTerm(rawTerm);
-    const definition = fixPdfLineWrapArtifacts(rawDef.replace(/^[—\-:]+\s*/, ''));
+    const definition = normalizeReviewerGrammar(
+      fixPdfLineWrapArtifacts(rawDef.replace(/^[—\-:]+\s*/, ''))
+    );
     if (!isGoodTerm(term)) return;
     if (!isCompleteCleanDefinition(definition)) return;
-    if (/\b(figure|listing|table)\s+\d+/i.test(term)) return;
+    if (/\b(figure|listing|table|look at)\s+\d?/i.test(term)) return;
     const key = term.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -918,7 +986,7 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
       term,
       definition: defWithPeriod,
       topicId,
-      sentence: sentence.trim(),
+      sentence: normalizeReviewerGrammar(sentence.trim()),
       difficulty: diff,
     });
   };
@@ -926,31 +994,71 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
   // Limit line scan on massive chapters while keeping strong coverage
   const lines = content.split('\n');
   for (const line of lines) {
-    if (defs.length >= 18) break;
-    const trimmed = line.trim().replace(/^[•\-*]\s*/, '');
+    if (defs.length >= 22) break;
+    const trimmed = line.trim().replace(/^[\u2B50•\-*]\s*/, '');
     if (isTocLine(trimmed)) continue;
-    const colonMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48}):\s+(.{12,260})$/);
+    const colonMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,54}):\s+(.{12,260})$/);
     if (colonMatch) {
       addDef(colonMatch[1], colonMatch[2], trimmed);
       continue;
     }
-    const dashMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,48})\s+[—–-]\s+(.{12,260})$/);
+    const dashMatch = trimmed.match(/^([A-Za-z0-9()/\s'-]{2,54})\s+[—–-]\s+(.{12,260})$/);
     if (dashMatch) {
       addDef(dashMatch[1], dashMatch[2], trimmed);
     }
   }
 
+  // Pattern 1b: Structured flattened-table pairs (e.g. congenital disease / bradycardia rows)
+  // Detects "Disease/Condition. Description. Basis/Embryology. Required: ..." produced when DOCX tables flatten
+  if (defs.length < 22) {
+    const rawClauses = content
+      .replace(/[\u2B50]/g, '\n')
+      .split(/\n+/)
+      .flatMap((line) => line.split(/\.\s+(?=[A-Z])/))
+      .map((c) => c.trim().replace(/\.$/, ''))
+      .filter((c) => c.length >= 3);
+
+    const looksLikeEmbryologyOrCause = /^(failure of|abnormal |impaired |unequal |anterosuperior |inability of |alternating patterns |depolarizes |all pulmonary |complete |completely occluded |occluded |narrowed |narrowing |discontinuity |hypoplastic |two aortic |both great |ventricular septal defect,|transposition|tricuspid|mitral)/i;
+    const isRowDescriptionCell = /^(completely occluded|occluded|narrowed|narrowing|discontinuity|hypoplastic left ventricle|both great|all pulmonary|two aortic|single common|communication between|aortic narrowing|ventricular septal defect,|failure of|abnormal|impaired|unequal|anterosuperior|inability of|alternating patterns|depolarizes|required|conditional|not required|not usually|abnormal structure|embryologic basis|communication necessary|clinical manifestation|ecg findings|description|heart rhythms|infarction stages|disorder in|obstructive congenital|cyanotic|acyanotic|pr interval|qrs complex|p waves|st segment|t wave|u wave|look at|note)\b/i;
+
+    for (let i = 0; i < rawClauses.length - 1; i++) {
+      if (defs.length >= 22) break;
+      const head = rawClauses[i].replace(/^[\u2B50•\-*]\s*/, '').trim();
+      const next = rawClauses[i + 1].trim();
+      const next2 = (rawClauses[i + 2] || '').trim();
+      if (
+        /^[A-Z][A-Za-z0-9()/\s-]{3,56}$/.test(head) &&
+        head.split(/\s+/).length >= 2 &&
+        head.split(/\s+/).length <= 7 &&
+        !isRowDescriptionCell.test(head) &&
+        !/\b(is|are|was|were|due to|secondary to|results?|leads?|required|not required)\b/i.test(head) &&
+        looksLikeEmbryologyOrCause.test(next) &&
+        next.length >= 18
+      ) {
+        const useNext2 =
+          Boolean(next2) &&
+          !/^[A-Z][A-Za-z0-9()/\s-]{3,42}$/.test(next2) &&
+          (looksLikeEmbryologyOrCause.test(next2) || /^(required|conditional|not usually|failure to reach)/i.test(next2)) &&
+          next.length + next2.length <= 210;
+        const combined = useNext2 ? `${next}. ${next2}` : next;
+        addDef(head, combined, `${head}: ${combined}.`);
+        // Advance past consumed description cells so cell 2 is never misread as the next disease name!
+        i += useNext2 ? 2 : 1;
+      }
+    }
+  }
+
   // Pattern 2: Inline prose definitions & cause-effect / clinical pairs
-  if (defs.length < 18) {
+  if (defs.length < 22) {
     const sample = content.length > 32000 ? content.slice(0, 32000) : content;
     const sentences = splitSentences(sample);
     const patterns: RegExp[] = [
-      /^([A-Z][A-Za-z0-9\s()/-]{1,42}?)\s+(?:is|are|refers to|means|represents|describes|is defined as|can be defined as)\s+(?:the\s+|a\s+|an\s+)?(.{18,220})\.?$/i,
-      /^The\s+([a-zA-Z][A-Za-z0-9\s-]{2,38}?)\s+(?:is|are|refers to|acts as|functions as|serves as)\s+(.{18,220})\.?$/i,
+      /^([A-Z][A-Za-z0-9\s()/-]{1,48}?)\s+(?:is|are|refers to|means|represents|describes|is defined as|can be defined as)\s+(?:the\s+|a\s+|an\s+)?(.{18,220})\.?$/i,
+      /^The\s+([a-zA-Z][A-Za-z0-9\s-]{2,42}?)\s+(?:is|are|refers to|acts as|functions as|serves as)\s+(.{18,220})\.?$/i,
     ];
 
     for (const sentence of sentences) {
-      if (defs.length >= 18) break;
+      if (defs.length >= 22) break;
       let matched = false;
       for (const pat of patterns) {
         const m = sentence.match(pat);
@@ -970,14 +1078,13 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
       if (matched) continue;
 
       // Pattern 3: Clinical / scientific cause-effect & association pairs
-      // e.g. "Loud S1 due to increased contractility and flow in AV valves."
-      //      "S2 splitting secondary to P2 > A2 due to RBBB."
+      // Also handles Philippine reviewer phrasing "result to" / "resulting to"
       const relMatch = sentence.match(
-        /^([A-Z][A-Za-z0-9\s()/-]{1,40}?)\s+(due to|secondary to|caused by|results from|results in|leads to|associated with|characterized by|seen in|presents with)\s+(.{10,200})\.?$/i
+        /^([A-Z][A-Za-z0-9\s()/-]{1,46}?)\s+(due to|secondary to|caused by|results? from|results? in|results? to|resulting (?:in|to)|leads? to|associated with|characterized by|seen in|presents? with)\s+(.{10,200})\.?$/i
       );
       if (relMatch) {
         const term = relMatch[1].trim();
-        const relation = relMatch[2].toLowerCase();
+        const relation = normalizeReviewerGrammar(relMatch[2].toLowerCase());
         const body = relMatch[3].trim().replace(/\.$/, '');
         addDef(term, `${relation} ${body}`, sentence);
       }
@@ -985,25 +1092,33 @@ function extractDefinitions(content: string, topicId: string): DefinitionPair[] 
   }
 
   // Also extract embedded clinical/table clauses separated by ". " (e.g. "S1 ... Loud S1 due to ...")
-  if (defs.length < 18) {
+  if (defs.length < 22) {
     const relInline = content.slice(0, 32000).matchAll(
-      /\b([A-Z][A-Za-z0-9()/-]+(?:\s+[A-Za-z0-9()/-]+){0,3})\s+(due to|secondary to|caused by|results in|leads to|characterized by|associated with)\s+([^.;\n]{10,160})/g
+      /\b([A-Z][A-Za-z0-9()/-]+(?:\s+[A-Za-z0-9()/-]+){0,3})\s+(due to|secondary to|caused by|results? in|results? to|resulting (?:in|to)|leads? to|characterized by|associated with)\s+([^.;\n]{10,160})/g
     );
     for (const m of relInline) {
-      if (defs.length >= 18) break;
+      if (defs.length >= 22) break;
       const term = m[1].trim();
-      const relation = m[2].toLowerCase();
+      const relation = normalizeReviewerGrammar(m[2].toLowerCase());
       const body = m[3].trim().replace(/\.$/, '');
       addDef(term, `${relation} ${body}`, m[0]);
     }
   }
 
-  return defs.slice(0, 18);
+  return defs.slice(0, 22);
 }
 
 function isCodeOrPromoSentence(s: string): boolean {
   if (/https?:\/\/|www\.|\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(s)) return true;
+  if (/<[a-z/!][^>]*>|<\?php|\bcreate table\b|\bselect\s+.+\s+from\b|\binsert into\b|\bupdate\s+\w+\s+set\b/i.test(s)) {
+    return true;
+  }
   if (/\$[a-zA-Z_]\w*|\\n|\{\s*\$|\}\s*else|;\s*\}|==\s*"|!=\s*"|\bvoid\s+\w+\(|\bSerial\.|\bdigitalWrite|\banalogRead|\bfunction\s+\w+\(\)|#include|\bscript tag\b|\bcode \(arduino\)\b/i.test(s)) {
+    return true;
+  }
+  if (/[\u2B50\u2705\u26D4]/.test(s)) return true;
+  if (/[<≤≥>]\s*\d+\s*:/.test(s)) return true;
+  if (/^(look at|you want the|as soon as you|not required in|conditional:|in addition to create)\b/i.test(s.trim())) {
     return true;
   }
   if (/\b(in this book|example in this book|complete url|query string|download from|downloaded from|hosted at|listing\s+\d|figure\s+\d|fig\.\s*\d|table\s+\d|chapter\s+\d|in later sections|in earlier sections|you will see)\b/i.test(s)) {
@@ -1022,11 +1137,12 @@ function extractFacts(
   const sample = content.length > 28000 ? content.slice(0, 28000) : content;
   const sentences = splitSentences(sample);
   const defSentences = new Set(defs.map((d) => d.sentence.toLowerCase()));
+  const knownDefTerms = new Set(defs.map((d) => d.term.toLowerCase()));
   const kwSet = new Set(keywords.map((k) => k.toLowerCase()));
   const scored: { s: string; score: number; keyTerm: string }[] = [];
 
   for (const rawS of sentences) {
-    const s = fixPdfLineWrapArtifacts(rawS);
+    const s = normalizeReviewerGrammar(fixPdfLineWrapArtifacts(rawS));
     if (isCodeOrPromoSentence(s)) continue;
     const words = s.split(/\s+/);
     if (words.length < 7 || words.length > 40) continue;
@@ -1038,10 +1154,19 @@ function extractFacts(
     let score = 0;
     let bestKw = '';
 
+    // Prefer exact validated definition terms appearing in the sentence
+    for (const def of defs) {
+      if (lower.includes(def.term.toLowerCase()) && def.term.length > bestKw.length) {
+        bestKw = def.term;
+        score += 3;
+      }
+    }
     for (const kw of kwSet) {
       if (lower.includes(kw)) {
         score += 2;
-        if (!bestKw || kw.length > bestKw.length) bestKw = kw;
+        if (!bestKw && isGoodKeyTerm(kw, knownDefTerms)) {
+          bestKw = ACRONYM_MAP[kw] ?? kw;
+        }
       }
     }
     if (/\d+/.test(s)) score += 1.5;
@@ -1049,11 +1174,16 @@ function extractFacts(
       score += 2.2;
     }
     if (!defSentences.has(lower)) score += 0.5;
+
+    // Last resort: ONLY accept a strong proper/acronym/multi-word concept (never random filler words like "absence" or "provides"!)
     if (!bestKw) {
-      const candidateTokens = tokenize(s).sort((a, b) => b.length - a.length);
-      bestKw = candidateTokens[0] ?? '';
+      const capPhrase = s.match(/\b([A-Z][a-zA-Z0-9-]+(?:\s+[A-Z][a-zA-Z0-9-]+){0,2})\b/);
+      if (capPhrase && isGoodKeyTerm(capPhrase[1], knownDefTerms)) {
+        bestKw = capPhrase[1];
+      }
     }
-    if (bestKw && score >= 2) {
+    if (!bestKw || !isGoodKeyTerm(bestKw, knownDefTerms)) continue;
+    if (score >= 2) {
       scored.push({ s, score, keyTerm: bestKw });
     }
   }
