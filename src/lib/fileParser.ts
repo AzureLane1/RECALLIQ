@@ -552,27 +552,75 @@ async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: 
       if (tag === 'table') {
         const rows = Array.from(el.querySelectorAll('tr'));
         if (rows.length > 0) {
-          const headers = Array.from(rows[0].querySelectorAll('th, td')).map((c) =>
-            (c.textContent || '').replace(/\s+/g, ' ').trim()
-          );
-          const startIdx = rows[0].querySelectorAll('th').length > 0 ? 1 : 0;
-          for (let r = startIdx; r < rows.length; r++) {
-            const cells = Array.from(rows[r].querySelectorAll('td, th')).map((c) =>
+          const getCells = (tr: Element) =>
+            Array.from(tr.querySelectorAll('td, th')).map((c) =>
               (c.textContent || '').replace(/\s+/g, ' ').trim()
             );
+
+          const isShortCodePair = (cells: string[]) => {
+            const ne = cells.filter(Boolean);
+            return (
+              ne.length >= 2 &&
+              ne.every((c) => c.length <= 5 || /^[IVXLCDM]+$/i.test(c) || /^(av[FLR]|V[1-6]|S[1-4]|P\d|A\d|QRS|PR|ST|QT|RR|PP|W|M)$/i.test(c))
+            );
+          };
+
+          const row0Cells = getCells(rows[0]);
+          const row0NonEmpty = row0Cells.filter(Boolean);
+          const hasExplicitTh = rows[0].querySelectorAll('th').length > 0;
+          // Many Word/Google Docs tables style headers in <td> instead of <th>
+          const looksLikeTdHeaderRow =
+            rows.length >= 2 &&
+            row0NonEmpty.length >= 2 &&
+            row0NonEmpty.every((c) => c.length <= 28 && !/[.!?]$/.test(c)) &&
+            getCells(rows[1]).some((c) => c.length > 18 || /[.!?]$/.test(c));
+
+          let headers = hasExplicitTh || looksLikeTdHeaderRow ? row0Cells : [];
+          let startIdx = hasExplicitTh || looksLikeTdHeaderRow ? 1 : 0;
+
+          // If row 0 is a single-cell merged banner title, emit it as a real heading and inspect row 1 as headers
+          if (row0NonEmpty.length === 1 && row0NonEmpty[0].length >= 4 && row0NonEmpty[0].length <= 68 && !/[.!?]$/.test(row0NonEmpty[0])) {
+            blocks.push(`# ${row0NonEmpty[0]}`);
+            startIdx = 1;
+            if (rows.length >= 2) {
+              const row1Cells = getCells(rows[1]);
+              if (row1Cells.filter(Boolean).length >= 2 && row1Cells.filter(Boolean).every((c) => c.length <= 28 && !/[.!?]$/.test(c))) {
+                headers = row1Cells;
+                startIdx = 2;
+              }
+            }
+          }
+
+          for (let r = startIdx; r < rows.length; r++) {
+            const cells = getCells(rows[r]);
             const nonEmpty = cells.filter(Boolean);
             if (nonEmpty.length === 0) continue;
+
+            // Skip bare table sub-header coordinate grids (e.g., "II | V1", "V1 | V6", "W | M")
+            if (isShortCodePair(cells)) continue;
+
             if (nonEmpty.length === 1) {
-              blocks.push(nonEmpty[0]);
-            } else if (startIdx === 1 && headers.length === cells.length && headers[0]) {
+              const single = nonEmpty[0];
+              if (single.length >= 4 && single.length <= 64 && !/[.!?]$/.test(single) && !/^(look at|note|✅|⛔️)/i.test(single)) {
+                blocks.push(`# ${single}`);
+              } else {
+                blocks.push(single);
+              }
+            } else if (headers.length === cells.length && headers[0]) {
               const term = cells[0];
               const details = cells
                 .slice(1)
                 .map((v, idx) => (v ? `${headers[idx + 1] ? headers[idx + 1] + ': ' : ''}${v}` : ''))
                 .filter(Boolean)
                 .join('; ');
-              if (term && details) blocks.push(`${term}: ${details}`);
-              else blocks.push(nonEmpty.join(' — '));
+              if (term && details && term.length >= 2 && !isShortCodePair([term, ...cells.slice(1)])) {
+                blocks.push(`${term}: ${details}`);
+              } else if (term && details) {
+                blocks.push(nonEmpty.join(' — '));
+              }
+            } else if (nonEmpty[0].length <= 3 && nonEmpty.length >= 2) {
+              // Avoid emitting "II: V1" style key-value lines
+              blocks.push(nonEmpty.join(' | '));
             } else {
               blocks.push(`${nonEmpty[0]}: ${nonEmpty.slice(1).join('; ')}`);
             }

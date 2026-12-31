@@ -345,8 +345,16 @@ function isLikelyGenericHeading(line: string): boolean {
   if (isPureNoiseLine(t)) return false;
   if (isProseSentence(t)) return false;
 
-  // Markdown headings
-  if (/^#{1,4}\s+.+/.test(t)) return true;
+  // Reject coordinate/lead/code key-value pairs like "II: V1", "V1: W", "A: B", "QRS: PR"
+  if (/^[A-Za-z0-9]{1,4}\s*[:/|-]\s*[A-Za-z0-9]{1,4}$/.test(t)) return false;
+
+  // Markdown headings (skip tiny code/symbol-only markdown headings like "# II: V1")
+  if (/^#{1,4}\s+.+/.test(t)) {
+    const body = t.replace(/^#{1,4}\s+/, '').trim();
+    if (/^[A-Za-z0-9]{1,4}\s*[:/|-]\s*[A-Za-z0-9]{1,4}$/.test(body)) return false;
+    if (body.length < 4 || !/[a-zA-Z]{3,}/.test(body)) return false;
+    return true;
+  }
   // Numbered headings like "1. Introduction" or "2.3 Memory Allocation"
   if (/^\d{1,2}(\.\d{1,2})?[.)]\s+[A-Z][^.!?]{2,64}$/.test(t)) {
     const body = t.replace(/^\d{1,2}(\.\d{1,2})?[.)]\s+/, '');
@@ -356,13 +364,17 @@ function isLikelyGenericHeading(line: string): boolean {
   if (/^(section|lesson|lecture|topic|part)\s+[\divxlc]+(?:\s*[:■▪●◆►|–—-]\s*.+)?$/i.test(t)) {
     if (t.split(/\s+/).length <= 10) return true;
   }
-  // Standalone ALL-CAPS multi-word heading (skip short single acronyms like HTTP / MQTT / LED)
+  // Standalone ALL-CAPS multi-word heading (skip short single acronyms, ECG leads, Roman numerals, or table label pairs)
   if (
     /^[A-Z][A-Z0-9\s&/:■-]{4,58}$/.test(t) &&
     !/[.!?,;]$/.test(t) &&
     !BARE_LABEL_BLOCKLIST.has(t.toLowerCase())
   ) {
     const words = t.split(/\s+/).filter(Boolean);
+    // Reject if EVERY token is tiny (<=3 chars) or looks like a lead/roman numeral/code (e.g. "II: V1", "AVF AVL", "S1 S2")
+    const substantiveWords = words.filter((w) => w.replace(/[^A-Z]/g, '').length >= 4);
+    if (substantiveWords.length === 0) return false;
+    if (t.includes(':') && substantiveWords.length < 2) return false;
     if (words.length >= 2 && words.length <= 8) return true;
     if (words.length === 1 && /^(overview|summary|conclusion|introduction|preface|glossary|references|background|architecture|methodology)$/.test(t.toLowerCase())) {
       return true;
@@ -610,6 +622,19 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
     merged.splice(minIdx, 1);
   }
 
+  // Replace any lazy "Section 1" fallback with descriptive top keywords
+  const df = buildDocumentFrequency(merged);
+  for (const sec of merged) {
+    if (/^Section\s+\d+$/i.test(sec.title)) {
+      const kws = extractKeywordsFromText(sec.content, df, 2, merged.length);
+      if (kws.length > 0) {
+        sec.title = kws
+          .map((k) => ACRONYM_MAP[k.toLowerCase()] ?? (k.charAt(0).toUpperCase() + k.slice(1)))
+          .join(' & ');
+      }
+    }
+  }
+
   return merged;
 }
 
@@ -729,9 +754,21 @@ function segmentIntoSections(text: string): RawSection[] {
 
   // 2. Try clean Markdown / numbered / structural headings
   const genericSections = segmentByGenericHeadings(lines);
-  if (genericSections.length >= 2) return genericSections;
+  if (genericSections.length >= 2) {
+    const totalWords = genericSections.reduce(
+      (sum, s) => sum + s.content.split(/\s+/).filter(Boolean).length,
+      0
+    );
+    const maxPct = Math.max(
+      ...genericSections.map((s) => s.content.split(/\s+/).filter(Boolean).length / Math.max(1, totalWords))
+    );
+    // Reject degenerate splits (e.g. one stray label splitting a long doc into 23% + 77%)
+    const isDegenerateSplit =
+      genericSections.length === 2 && totalWords >= 600 && maxPct > 0.72;
+    if (!isDegenerateSplit) return genericSections;
+  }
 
-  // 3. Fallback: auto-group plain prose paragraphs
+  // 3. Fallback: auto-group plain prose paragraphs / table sections cleanly
   return segmentPlainProse(text);
 }
 
