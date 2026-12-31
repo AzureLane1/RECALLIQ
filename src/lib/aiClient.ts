@@ -93,15 +93,15 @@ export const AI_PROVIDER_META: Record<Exclude<AIProviderId, 'local'>, ProviderMe
     name: 'Custom / FreeLLMAPI (OpenAI-Compatible)',
     shortName: 'Custom AI',
     defaultModel: 'auto',
-    baseUrl: 'http://localhost:3002/v1',
+    baseUrl: 'http://127.0.0.1:31415/v1',
     requiresKey: false,
-    keyPlaceholder: 'Optional API key (leave blank if keyless)...',
+    keyPlaceholder: 'Paste your freellmapi-... unified key...',
     presets: [
       { id: 'auto', label: 'auto (FreeLLMAPI router)', note: 'Automatic failover across your free keys' },
       { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash', note: 'Via local proxy' },
       { id: 'openai/gpt-oss-120b', label: 'openai/gpt-oss-120b', note: 'Via local proxy' },
     ],
-    note: 'Connect any self-hosted OpenAI-compatible router like FreeLLMAPI (open-source GitHub: tashfeenahmed/freellmapi), Ollama, or LM Studio. Note: RecallIQ uses port 3001, so run FreeLLMAPI on another port (e.g. http://localhost:3002/v1).',
+    note: 'Connect FreeLLMAPI (default: http://127.0.0.1:31415/v1), Ollama (http://localhost:11434/v1), or LM Studio (http://localhost:1234/v1). Requests auto-route through RecallIQ’s local backend proxy to avoid CORS errors.',
   },
 };
 
@@ -184,7 +184,7 @@ export async function callConfiguredAI(
     if (!rawBase) {
       return {
         text: null,
-        error: 'Enter your Custom / FreeLLMAPI Base URL in Settings (e.g. http://localhost:3002/v1).',
+        error: 'Enter your Custom / FreeLLMAPI Base URL in Settings (default: http://127.0.0.1:31415/v1).',
       };
     }
 
@@ -277,7 +277,7 @@ export async function callConfiguredAI(
       }
       const baseHint =
         settings.aiProvider === 'custom'
-          ? ` Could not reach ${endpoint} — make sure FreeLLMAPI / your local proxy is running on that port (not 3001, which RecallIQ uses), or switch to Google Gemini / Groq directly.`
+          ? ` Could not reach ${endpoint} — verify FreeLLMAPI is running (default: http://127.0.0.1:31415/v1) and your unified API key is pasted.`
           : '';
       return {
         text: null,

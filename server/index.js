@@ -716,7 +716,7 @@ app.post('/api/ai/proxy', requireAuth, async (req, res) => {
   // Prevent looping back onto RecallIQ's own server
   if (isLoopback && targetPort === Number(CONFIG.port)) {
     return res.status(400).json({
-      error: `RecallIQ itself runs on port ${CONFIG.port}. Run FreeLLMAPI / your local router on a different port (e.g. http://localhost:3002/v1) and update Base URL in Settings.`,
+      error: `RecallIQ itself runs on port ${CONFIG.port}. Set Base URL to FreeLLMAPI (http://127.0.0.1:31415/v1) or your router’s actual port.`,
     });
   }
 

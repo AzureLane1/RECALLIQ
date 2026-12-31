@@ -725,7 +725,7 @@ export function SettingsView({
                   onUpdateSettings({
                     aiProvider: nextProvider,
                     aiModel: meta.defaultModel,
-                    aiBaseUrl: nextProvider === 'custom' ? (settings.aiBaseUrl || meta.baseUrl || 'http://localhost:3002/v1') : settings.aiBaseUrl,
+                    aiBaseUrl: nextProvider === 'custom' ? (settings.aiBaseUrl || meta.baseUrl || 'http://127.0.0.1:31415/v1') : settings.aiBaseUrl,
                   });
                 }
               }}
@@ -770,7 +770,7 @@ export function SettingsView({
               type="url"
               value={settings.aiBaseUrl ?? ''}
               onChange={(e) => onUpdateSettings({ aiBaseUrl: e.target.value })}
-              placeholder="http://localhost:3002/v1"
+              placeholder="http://127.0.0.1:31415/v1"
             />
           </div>
         ) : null}
