@@ -549,31 +549,36 @@ function segmentByChapters(lines: string[]): RawSection[] | null {
 }
 
 /**
- * Detects a table-header row formatted by DOCX/CSV/MD exports as:
- *   "Blocks: Electrodes (Wave Pattern); QRS Complex"
- *   "Disorder in Impulse Generation in Bradycardia: Description; ECG Findings; Clinical Manifestation"
- *   "Balance Sheet Items: Account Type; Normal Balance; Statement"
- * Returns the clean topic title (left side) if ALL right-side cells are short column labels, else null.
+ * Domain-agnostic detector for table column-header rows exported by DOCX/CSV/MD as:
+ *   "Topic: Column A; Column B; Column C"
+ * Accepts multi-word nominal phrases (e.g. "Abnormal structure", "Normal balance", "Legal basis")
+ * while rejecting data-row sentences, numeric cells, nested "key: val" cells, and status sentinels.
  */
 function isColumnHeaderRow(right: string): boolean {
   const cols = right.split(';').map((c) => c.trim()).filter(Boolean);
   if (cols.length < 1 || cols.length > 6) return false;
   return cols.every((col) => {
-    if (col.length < 2 || col.length > 48) return false;
-    if (col.split(/\s+/).length > 5) return false;
-    if (col.includes(':')) return false;
-    if (/\d/.test(col)) return false;
-    if (/^(abnormal structure|embryologic basis|communication necessary for survival|description|ecg findings|electrocardiogram \(ecg\) findings|clinical manifestation|clinical manifestations \/ associations|description \/ mechanism|physiology|p wave pattern|pr interval|qrs complex|st segment|t wave|q wave|electrodes \(wave pattern\)|leads|pathologic|physiologic|cardiac cycle)$/i.test(col)) {
-      return true;
+    if (col.length < 2 || col.length > 52) return false;
+    const words = col.split(/\s+/).filter(Boolean);
+    if (words.length > 6) return false;
+    if (col.includes(':')) return false; // data rows contain nested "Label: value"
+    if (/\d/.test(col)) return false; // data rows contain numbers/measurements
+    // Reject single-word data-row sentinels/adjectives across ANY field
+    if (words.length === 1 && /^(yes|no|true|false|none|null|na|n\/a|present|absent|positive|negative|normal|abnormal|regular|irregular|required|optional|conditional|high|low|mild|severe|acute|chronic|early|late|tall|deep|wide|narrow|flat|sharp|minor|major|good|bad|pass|fail|open|closed|active|inactive|valid|invalid)$/i.test(col)) {
+      return false;
     }
-    if (/\b(is|are|was|were|due to|secondary to|caused by|results?|leads?|causes?|prevents?|produces?|allows?|present|absent|regular|irregular|normal|abnormal|none|tall|deep|wide|narrow|prolong|depression|elevation|inversion|chest pain|flatline|syncope|fatig|not required|required|conditional|incomplete|complete|excessive|failure|defect|malformation|defective|occlusion|occluded|narrowed)\b/i.test(col)) {
+    // Reject phrases that clearly state data values/verbs rather than column names
+    if (/^(not required|not usually|no additional|due to|secondary to|caused by|results? in|leads? to|failure of|incomplete|complete|excessive|occluded|narrowed|narrowing|increased|decreased|reduced|prolonged|shortened|widened)\b/i.test(col)) {
+      return false;
+    }
+    if (/\b(is|are|was|were|will|would|can|could|should|must|have|has|had|does|did|prevents?|produces?|allows?|enables?|causes?|results?|leads?|occurs?|requires?|affects?)\b/i.test(col)) {
       return false;
     }
     return /^[A-Za-z][A-Za-z0-9\s/()'-]*$/.test(col);
   });
 }
 
-function parseTableHeaderRowTitle(line: string): string | null {
+function parseTableHeaderRow(line: string): { title: string; schema: string } | null {
   const t = line.trim();
   const colonIdx = t.indexOf(':');
   if (colonIdx < 4 || colonIdx > 68) return null;
@@ -584,26 +589,27 @@ function parseTableHeaderRowTitle(line: string): string | null {
   if (!right || /[.!?]$/.test(right)) return null;
   if (left.split(/\s+/).length > 8) return null;
   if (isAmbiguousOrIncompleteTerm(left)) return null;
-  if (/^(look at|note|example|warning|caution|tip|required|conditional|step\s*\d+|figure|table|listing|s[1-4]|pr interval|qrs complex|st segment|t wave|p waves?)\b/i.test(left)) {
+  if (/^(look at|note|example|warning|caution|tip|required|conditional|step\s*\d+|figure|table|listing|see\s+)/i.test(left)) {
     return null;
   }
-
-  // Reject disease/term rows with inline acronyms like "Atrial septal defect (ASD): ..."
+  // Reject short code/alphanumeric labels ("S1", "Q1", "V1") or entity rows with inline acronyms ("Foo Bar (ABC): ...")
+  if (/^[A-Za-z]\d+$/.test(left)) return null;
   if (/\([A-Z0-9-]{2,8}\)/.test(left)) return null;
 
   const cols = right.split(';').map((c) => c.trim()).filter(Boolean);
   if (!isColumnHeaderRow(right)) return null;
+  // Require at least 2 right-side columns OR a multi-word header pair (never solitary "Term: ShortValue")
   if (cols.length === 1) {
-    // Only treat "A: B" as a header when both are noun-like header terms (e.g. "ST Segment: T wave")
     if (!/^[A-Z]/.test(left) || left.split(/\s+/).length < 2) return null;
-    if (/^(hyperkalemia|hypokalemia|pericarditis|ischemia|brugada)/i.test(left)) return null;
+    if (cols[0].split(/\s+/).length < 2) return null;
   }
-  return left;
+  const schema = cols.map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).join('|');
+  return { title: left, schema };
 }
 
 /**
  * Checks whether a standalone line is a real section title immediately introducing a table
- * (e.g. "Left-to-right shunting and mixing defects" followed by "Disease: Abnormal structure; ...").
+ * (works across ANY discipline: medicine, law, accounting, CS, history, biology, engineering).
  */
 function isStandaloneSectionTitleBeforeTable(line: string, nextNonEmpty: string): boolean {
   const t = line.trim();
@@ -612,30 +618,30 @@ function isStandaloneSectionTitleBeforeTable(line: string, nextNonEmpty: string)
   if (t.includes('|') || t.includes(';')) return false;
   if (isPureNoiseLine(t) || isProseSentence(t)) return false;
   if (isAmbiguousOrIncompleteTerm(t)) return false;
-  if (/^(look at|note|example|figure|table|listing|chapter|part|section|s[1-4]|m[1-2]|p[1-2]|a[1-2]|t[1-2])\b/i.test(t)) {
+  if (/^(look at|note|example|figure|table|listing|chapter|part|section)\b/i.test(t)) {
     return false;
   }
   const words = t.split(/\s+/);
   if (words.length < 2 || words.length > 8) return false;
-  return parseTableHeaderRowTitle(nextNonEmpty) !== null;
+  return parseTableHeaderRow(nextNonEmpty) !== null;
 }
 
 /**
- * Priority 2: Clean structural heading & table-section segmentation.
- * Works across Markdown, PPTX slides, Word/Google Docs tables, and numbered outlines.
- * Automatically ignores stray single-cell table noise ("# High Grade AVB", "# Prolonged", "II: V1")
- * and consolidates duplicate or tiny sub-sections into clean MAIN parts.
+ * Priority 2: General structural heading & table-section segmentation.
+ * Works across ANY subject's Markdown, PPTX slides, Word/Google Docs tables, and numbered outlines.
+ * Automatically ignores stray single-cell table noise, keeps sub-tables sharing the same schema
+ * grouped under their parent main topic, and merges duplicate or tiny sub-sections.
  */
 function segmentByGenericHeadings(lines: string[]): RawSection[] {
   const cleanLines = lines
     .map((l) => l.trim())
     .filter((l) => !isPureNoiseLine(l));
 
-  // Pre-scan: identify real non-table structural headings & table-header sections
-  const hasRealTableHeaders = cleanLines.some((l) => parseTableHeaderRowTitle(l) !== null);
+  const hasRealTableHeaders = cleanLines.some((l) => parseTableHeaderRow(l) !== null);
   const rawSections: RawSection[] = [];
   const byNormTitle = new Map<string, RawSection>();
   let currentTitle = '';
+  let currentSchema = '';
   let buffer: string[] = [];
 
   const getNextNonEmpty = (startIdx: number): string => {
@@ -650,7 +656,7 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
     const wc = content.split(/\s+/).filter(Boolean).length;
     if (wc >= 10) {
       const title = currentTitle || 'Overview';
-      // Deduplicate singular/plural matching headings (e.g. "Enlargement" + "Enlargements" -> one topic!)
+      // Deduplicate singular/plural matching headings (e.g. "Principle" + "Principles" -> one topic)
       const norm = title
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, ' ')
@@ -675,10 +681,28 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
     buffer = [];
   };
 
-  const isGenericTableLabel = (title: string) =>
-    /^(disease|term|name|item|parameter|feature|metric|category|description|macro-reentry|complex\s*\/\s*multiple mechanisms)$/i.test(
+  const isGenericColumn0 = (title: string) =>
+    /^(disease|disorder|condition|term|concept|name|item|topic|parameter|feature|metric|category|class|type|mechanism|mechanisms|method|example|description|entry|record|field|stage|phase|step|element|component|factor|process|structure|function|case|case study|subgroup|subtype|subcategory|group|sequalae|sequelae|result|results|outcome|outcomes|onset)$/i.test(
       title.trim()
     );
+
+  const isRepeatedSchema = (a: string, b: string) => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const setA = new Set(a.split('|').filter(Boolean));
+    const setB = new Set(b.split('|').filter(Boolean));
+    if (setA.size < 2 || setB.size < 2) return false;
+    let overlap = 0;
+    for (const x of setA) {
+      if (setB.has(x)) overlap++;
+      else {
+        // Fuzzy token overlap for minor phrasing shifts like "ECG findings" vs "Electrocardiogram (ECG) findings"
+        const tokensX = x.split(' ').filter((w) => w.length >= 4);
+        if (tokensX.length > 0 && [...setB].some((y) => tokensX.some((tok) => y.includes(tok)))) overlap++;
+      }
+    }
+    return overlap / Math.min(setA.size, setB.size) >= 0.67;
+  };
 
   for (let i = 0; i < cleanLines.length; i++) {
     const trimmed = cleanLines[i];
@@ -689,12 +713,14 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
 
     const nextLine = getNextNonEmpty(i);
 
-    // 1. Standalone section title immediately introducing a table (e.g. "Left-to-right shunting and mixing defects")
+    // 1. Standalone section title immediately introducing a table
     if (isStandaloneSectionTitleBeforeTable(trimmed, nextLine)) {
       if (buffer.length > 0) flush();
       currentTitle = smartTitleCase(trimmed);
-      // Skip the repeated "Disease: Abnormal structure; ..." column header line right below it
-      if (nextLine && parseTableHeaderRowTitle(nextLine)) {
+      const nextHdr = parseTableHeaderRow(nextLine);
+      currentSchema = nextHdr?.schema ?? '';
+      // Skip the generic column-header line directly below the standalone section title
+      if (nextHdr) {
         let j = i + 1;
         while (j < cleanLines.length && !cleanLines[j]) j++;
         i = j;
@@ -702,32 +728,47 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
       continue;
     }
 
-    // 2. Table column-header row (e.g. "Blocks: Electrodes (Wave Pattern); QRS Complex")
-    const tableTitle = parseTableHeaderRowTitle(trimmed);
-    if (tableTitle && !isGenericTableLabel(tableTitle)) {
+    // 2. Table column-header row ("Topic: Col A; Col B; Col C")
+    const tableHdr = parseTableHeaderRow(trimmed);
+    if (tableHdr) {
+      const wordsInCurrent = buffer.join(' ').split(/\s+/).filter(Boolean).length;
+      const isMinorSubTable =
+        isGenericColumn0(tableHdr.title) ||
+        (currentSchema && isRepeatedSchema(currentSchema, tableHdr.schema) && wordsInCurrent < 35);
+      // Sub-table with generic col-0 label (e.g. "Subgroup:", "Disease:") or tiny repeated-schema fragment -> keep in parent topic
+      if (isMinorSubTable && buffer.length > 0) {
+        buffer.push(trimmed);
+        continue;
+      }
+      // Generic col-0 label with empty buffer just updates schema without replacing currentTitle
+      if (isGenericColumn0(tableHdr.title)) {
+        currentSchema = tableHdr.schema;
+        continue;
+      }
       if (buffer.length > 0) flush();
-      currentTitle = smartTitleCase(tableTitle);
-      continue;
-    }
-    if (tableTitle && isGenericTableLabel(tableTitle)) {
-      // Sub-table header inside the same main topic (e.g. "Macro-reentry: Description / mechanism; ...") — keep in current topic
-      buffer.push(trimmed);
+      currentTitle = smartTitleCase(tableHdr.title);
+      currentSchema = tableHdr.schema;
       continue;
     }
 
     // 3. Explicit Markdown / numbered / ALL-CAPS heading
-    // When a document is table-structured, ignore stray short single-cell "# ..." markers injected by older table exports
+    // When a document is table-structured, ignore stray short/abbreviated "# ..." markers
+    // that come from single-cell labels inside old table exports
     if (isLikelyGenericHeading(trimmed)) {
       const cleaned = cleanGenericHeading(trimmed);
-      const isStrayOldTableCell =
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      const looksLikeStrayLabel =
         hasRealTableHeaders &&
         /^#\s+/.test(trimmed) &&
-        /^(high grade av\s*b|high grade av block|prolonged|shortened|look at|m1|p2|a2|t1)$/i.test(cleaned);
-      if (isStrayOldTableCell) {
+        !isStandaloneSectionTitleBeforeTable(cleaned, nextLine) &&
+        (words.length <= 3 && !/(introduction|overview|summary|conclusion|appendix|references|glossary|methods|results|discussion|background|chapter|unit|module|lesson|part)/i.test(cleaned)
+          && words.some((w) => w.length <= 3 || /^(high|low|mild|severe|acute|chronic|early|late|prolonged|shortened|elevated|depressed)$/i.test(w)));
+      if (looksLikeStrayLabel) {
         continue;
       }
       if (buffer.length > 0) flush();
       currentTitle = cleaned;
+      currentSchema = '';
       continue;
     }
 
@@ -735,20 +776,19 @@ function segmentByGenericHeadings(lines: string[]): RawSection[] {
   }
   flush();
 
-  // Merge tiny sub-sections (< 48 words) into the adjacent main section so only real MAIN parts remain
+  // Merge tiny sub-sections (< 32 words) into the adjacent main section so only real MAIN parts remain
   const merged: RawSection[] = [];
   for (const sec of rawSections) {
     const wc = sec.content.split(/\s+/).filter(Boolean).length;
-    if (merged.length > 0 && wc < 48) {
+    if (merged.length > 0 && wc < 32) {
       merged[merged.length - 1].content += '\n\n' + sec.title + '\n' + sec.content;
-    } else if (merged.length === 0 && wc < 48 && rawSections.length > 1) {
-      // Keep temporarily; will merge forward below
+    } else if (merged.length === 0 && wc < 32 && rawSections.length > 1) {
       merged.push(sec);
     } else {
       merged.push(sec);
     }
   }
-  if (merged.length >= 2 && merged[0].content.split(/\s+/).filter(Boolean).length < 48) {
+  if (merged.length >= 2 && merged[0].content.split(/\s+/).filter(Boolean).length < 32) {
     merged[1].content = merged[0].title + '\n' + merged[0].content + '\n\n' + merged[1].content;
     merged.shift();
   }
