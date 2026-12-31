@@ -1,4 +1,5 @@
 import type { AppSettings } from '../types';
+import { getApiBaseUrl, getStoredToken } from './api';
 
 export type AIProviderId = AppSettings['aiProvider'];
 
@@ -203,24 +204,86 @@ export async function callConfiguredAI(
       payload.response_format = { type: 'json_object' };
     }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      return { text: null, error: `${meta.shortName} HTTP ${res.status}: ${body.slice(0, 140)}` };
+    // Helper: route through RecallIQ's same-origin backend proxy (avoids browser CORS errors
+    // on local FreeLLMAPI / Ollama / LM Studio and gives clear ECONNREFUSED diagnostics!)
+    const tryViaLocalProxy = async (): Promise<AICallResult | null> => {
+      if (typeof window === 'undefined') return null;
+      const token = getStoredToken();
+      if (!token) return null;
+      try {
+        const proxyRes = await fetch(`${getApiBaseUrl()}/api/ai/proxy`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ endpoint, apiKey, payload }),
+        });
+        const bodyText = await proxyRes.text();
+        if (!proxyRes.ok) {
+          let errMsg = `${meta.shortName} HTTP ${proxyRes.status}: ${bodyText.slice(0, 180)}`;
+          try {
+            const parsedErr = JSON.parse(bodyText) as { error?: string };
+            if (parsedErr?.error) errMsg = parsedErr.error;
+          } catch {
+            // keep raw
+          }
+          return { text: null, error: errMsg };
+        }
+        const data = JSON.parse(bodyText);
+        const content = data?.choices?.[0]?.message?.content;
+        const text =
+          typeof content === 'string'
+            ? content
+            : Array.isArray(content)
+              ? content.map((p: { text?: string }) => p?.text || '').join('')
+              : '';
+        return text ? { text } : { text: null, error: `${meta.shortName} returned an empty response.` };
+      } catch {
+        return null;
+      }
+    };
+
+    // For Custom / FreeLLMAPI local endpoints, always prefer the backend proxy first to avoid CORS blocks
+    if (settings.aiProvider === 'custom') {
+      const proxied = await tryViaLocalProxy();
+      if (proxied) return proxied;
     }
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    const text =
-      typeof content === 'string'
-        ? content
-        : Array.isArray(content)
-          ? content.map((p: { text?: string }) => p?.text || '').join('')
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        return { text: null, error: `${meta.shortName} HTTP ${res.status}: ${body.slice(0, 160)}` };
+      }
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content;
+      const text =
+        typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? content.map((p: { text?: string }) => p?.text || '').join('')
+            : '';
+      return text ? { text } : { text: null, error: `${meta.shortName} returned an empty response.` };
+    } catch (directErr) {
+      // Retry via same-origin proxy on browser CORS/network failure
+      if (settings.aiProvider !== 'custom') {
+        const proxied = await tryViaLocalProxy();
+        if (proxied) return proxied;
+      }
+      const baseHint =
+        settings.aiProvider === 'custom'
+          ? ` Could not reach ${endpoint} — make sure FreeLLMAPI / your local proxy is running on that port (not 3001, which RecallIQ uses), or switch to Google Gemini / Groq directly.`
           : '';
-    return text ? { text } : { text: null, error: `${meta.shortName} returned an empty response.` };
+      return {
+        text: null,
+        error: `${meta.shortName} request failed: ${directErr instanceof Error ? directErr.message : 'network error'}.${baseHint}`,
+      };
+    }
   } catch (err) {
     return {
       text: null,

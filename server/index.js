@@ -690,6 +690,84 @@ app.get('/api/admin/attempts', requireAdmin, (_req, res) => {
   });
 });
 
+// Same-origin AI proxy for OpenAI-compatible endpoints (fixes browser CORS errors on FreeLLMAPI, Ollama, LM Studio, etc.)
+// Never logs or persists user API keys; rejects self-port loops and cloud metadata / private LAN IPs.
+app.post('/api/ai/proxy', requireAuth, async (req, res) => {
+  const { endpoint, apiKey, payload } = req.body || {};
+  if (typeof endpoint !== 'string' || !payload || typeof payload !== 'object') {
+    return res.status(400).json({ error: 'Invalid AI proxy request payload.' });
+  }
+
+  let target;
+  try {
+    target = new URL(endpoint);
+  } catch {
+    return res.status(400).json({ error: `Invalid endpoint URL: ${endpoint}` });
+  }
+
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return res.status(400).json({ error: 'Only http:// and https:// endpoints are allowed.' });
+  }
+
+  const host = target.hostname.toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
+
+  // Prevent looping back onto RecallIQ's own server
+  if (isLoopback && targetPort === Number(CONFIG.port)) {
+    return res.status(400).json({
+      error: `RecallIQ itself runs on port ${CONFIG.port}. Run FreeLLMAPI / your local router on a different port (e.g. http://localhost:3002/v1) and update Base URL in Settings.`,
+    });
+  }
+
+  // Block SSRF to private LAN / link-local metadata ranges on non-loopback hosts
+  if (!isLoopback) {
+    if (
+      target.protocol !== 'https:' ||
+      /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+    ) {
+      return res.status(400).json({ error: 'External AI endpoints must use HTTPS and a public host.' });
+    }
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (typeof apiKey === 'string' && apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+  if (host === 'openrouter.ai') {
+    headers['X-Title'] = 'RecallIQ';
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    const upstream = await fetch(target.toString(), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await upstream.text();
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        error: `Upstream HTTP ${upstream.status}: ${text.slice(0, 220)}`,
+      });
+    }
+    res.type('application/json').send(text);
+  } catch (err) {
+    const code = err?.cause?.code || err?.code || '';
+    const msg =
+      err?.name === 'AbortError'
+        ? `Request timed out after 45s waiting for ${target.origin}.`
+        : code === 'ECONNREFUSED'
+          ? `Nothing is running at ${target.origin} (connection refused). Start FreeLLMAPI / Ollama on that port, or switch to Google Gemini / Groq directly in Settings.`
+          : `Could not reach ${target.origin}: ${err instanceof Error ? err.message : 'network error'}`;
+    return res.status(502).json({ error: msg });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 // Unknown API route handler
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });

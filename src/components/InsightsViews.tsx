@@ -31,7 +31,7 @@ import type {
   ThemePreference,
 } from '../types';
 import { api, getApiBaseUrl, setApiBaseUrl } from '../lib/api';
-import { AI_PROVIDER_META } from '../lib/aiClient';
+import { AI_PROVIDER_META, callConfiguredAI, isAIConfigured } from '../lib/aiClient';
 import {
   computeAnalytics,
   exportAnalyticsCsv,
@@ -813,22 +813,49 @@ export function SettingsView({
         </div>
 
         {settings.aiProvider !== 'local' ? (
-          <p className="text-xs text-muted">
-            {AI_PROVIDER_META[settings.aiProvider].note}
-            {AI_PROVIDER_META[settings.aiProvider].keyUrl ? (
-              <>
-                {' '}Get a key:{' '}
-                <a
-                  href={AI_PROVIDER_META[settings.aiProvider].keyUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-accent"
-                >
-                  {AI_PROVIDER_META[settings.aiProvider].keyUrl}
-                </a>
-              </>
-            ) : null}
-          </p>
+          <div className="stack-sm">
+            <div className="row-wrap" style={{ alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  if (!isAIConfigured(settings)) {
+                    onNotify('Enter your API key (or Base URL for Custom / FreeLLMAPI) first.', 'info');
+                    return;
+                  }
+                  onNotify(`Testing ${AI_PROVIDER_META[settings.aiProvider as Exclude<AppSettings['aiProvider'], 'local'>].shortName} connection…`, 'info');
+                  const res = await callConfiguredAI('Reply with the single JSON object {"ok":true}', settings, {
+                    jsonObject: true,
+                    temperature: 0,
+                  });
+                  if (res.text) {
+                    onNotify(`Connected to ${AI_PROVIDER_META[settings.aiProvider as Exclude<AppSettings['aiProvider'], 'local'>].shortName} successfully!`, 'ok');
+                  } else {
+                    onNotify(res.error || 'Connection test failed.', 'err');
+                  }
+                }}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                Test Connection
+              </button>
+            </div>
+            <p className="text-xs text-muted">
+              {AI_PROVIDER_META[settings.aiProvider].note}
+              {AI_PROVIDER_META[settings.aiProvider].keyUrl ? (
+                <>
+                  {' '}Get a key:{' '}
+                  <a
+                    href={AI_PROVIDER_META[settings.aiProvider].keyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-accent"
+                  >
+                    {AI_PROVIDER_META[settings.aiProvider].keyUrl}
+                  </a>
+                </>
+              ) : null}
+            </p>
+          </div>
         ) : null}
       </section>
 
