@@ -7,20 +7,7 @@ import type {
   KeyFact,
   StudyMaterial,
 } from '../types';
-
-export interface GeminiModelPreset {
-  id: string;
-  label: string;
-  note: string;
-}
-
-export const GEMINI_MODEL_PRESETS: GeminiModelPreset[] = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', note: 'Fast, accurate, recommended for topic grouping & exams' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', note: 'Lowest latency & lowest cost' },
-  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (Preview)', note: 'Deepest reasoning for complex medical/law docs' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', note: 'Auto-routed legacy alias to 3.5 Flash-Lite' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', note: 'Auto-routed legacy alias to 3.8 Flash' },
-];
+import { callConfiguredAI, isAIConfigured, parseJsonFromLLM } from './aiClient';
 
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
@@ -129,17 +116,15 @@ export async function tryAnalyzeTopicsWithAI(
   settings: AppSettings,
   targetTopicOverride?: number
 ): Promise<AITopicAnalysisResult> {
-  if (settings.aiProvider === 'local') {
+  if (!isAIConfigured(settings)) {
     return {
       material: null,
-      error: 'Select Google Gemini API or OpenAI API in Settings first.',
-    };
-  }
-  const apiKey = settings.aiApiKey.trim();
-  if (!apiKey) {
-    return {
-      material: null,
-      error: 'Add your Gemini or OpenAI API key in Settings (stored strictly on this device).',
+      error:
+        settings.aiProvider === 'local'
+          ? 'Select an AI provider (Gemini, Groq, OpenRouter, OpenAI, or Custom / FreeLLMAPI) in Settings first.'
+          : settings.aiProvider === 'custom'
+            ? 'Enter your Custom / FreeLLMAPI Base URL in Settings (e.g. http://localhost:3002/v1).'
+            : 'Add your API key in Settings → AI Integration (stored strictly on this device).',
     };
   }
 
@@ -200,63 +185,13 @@ DOCUMENT BLOCKS:
 ${digest}`;
 
   try {
-    let rawJson = '';
-    if (settings.aiProvider === 'gemini') {
-      const model = (settings.aiModel || 'gemini-3.8-flash').trim();
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.2,
-            },
-          }),
-        }
-      );
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        return {
-          material: null,
-          error: `Gemini API returned HTTP ${res.status}. ${errBody.slice(0, 140)}`,
-        };
-      }
-      const data = await res.json();
-      rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    } else {
-      const model = (settings.aiModel || 'gpt-4o-mini').trim();
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.2,
-          response_format: { type: 'json_object' },
-        }),
-      });
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        return {
-          material: null,
-          error: `OpenAI API returned HTTP ${res.status}. ${errBody.slice(0, 140)}`,
-        };
-      }
-      const data = await res.json();
-      rawJson = data?.choices?.[0]?.message?.content ?? '';
+    const aiRes = await callConfiguredAI(prompt, settings, { jsonObject: true, temperature: 0.2 });
+    if (!aiRes.text) {
+      return { material: null, error: aiRes.error || 'AI returned an empty response.' };
     }
-
-    const cleaned = rawJson.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-    const parsed = JSON.parse(cleaned) as AITopicPayload;
-
-    if (!Array.isArray(parsed.topics) || parsed.topics.length === 0) {
-      return { material: null, error: 'AI response did not contain any valid topics.' };
+    const parsed = parseJsonFromLLM<AITopicPayload>(aiRes.text);
+    if (!parsed || !Array.isArray(parsed.topics) || parsed.topics.length === 0) {
+      return { material: null, error: 'AI response did not contain valid JSON topics.' };
     }
 
     const normalizedRanges = parsed.topics

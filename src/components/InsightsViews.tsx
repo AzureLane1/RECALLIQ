@@ -31,6 +31,7 @@ import type {
   ThemePreference,
 } from '../types';
 import { api, getApiBaseUrl, setApiBaseUrl } from '../lib/api';
+import { AI_PROVIDER_META } from '../lib/aiClient';
 import {
   computeAnalytics,
   exportAnalyticsCsv,
@@ -705,7 +706,7 @@ export function SettingsView({
           <h2 className="section-title">AI Integration (Topics, Notes & Questions)</h2>
         </div>
         <p className="text-sm text-secondary">
-          RecallIQ works 100% locally with zero API keys. Connect your own Google Gemini or OpenAI API key (stored strictly on this device — never sent to the shared server) for AI topic grouping into your exact main chapters, cleaner study notes, and deeper exam questions.
+          RecallIQ works 100% locally with zero API keys. For AI-powered main-topic grouping (e.g., exact 4–5 topics), sharper notes, and deeper exam questions, connect a free-tier provider — API keys stay strictly on this device and are never saved to the shared server.
         </p>
 
         <div className="grid-2">
@@ -715,16 +716,26 @@ export function SettingsView({
               id="set-ai-provider"
               className="select"
               value={settings.aiProvider}
-              onChange={(e) =>
-                onUpdateSettings({
-                  aiProvider: e.target.value as AppSettings['aiProvider'],
-                  aiModel: e.target.value === 'openai' ? 'gpt-4o-mini' : 'gemini-3.8-flash',
-                })
-              }
+              onChange={(e) => {
+                const nextProvider = e.target.value as AppSettings['aiProvider'];
+                if (nextProvider === 'local') {
+                  onUpdateSettings({ aiProvider: 'local' });
+                } else {
+                  const meta = AI_PROVIDER_META[nextProvider];
+                  onUpdateSettings({
+                    aiProvider: nextProvider,
+                    aiModel: meta.defaultModel,
+                    aiBaseUrl: nextProvider === 'custom' ? (settings.aiBaseUrl || meta.baseUrl || 'http://localhost:3002/v1') : settings.aiBaseUrl,
+                  });
+                }
+              }}
             >
               <option value="local">Local Built-In Engine (Offline, Free)</option>
-              <option value="gemini">Google Gemini API</option>
+              <option value="gemini">Google Gemini API (Free Tier)</option>
+              <option value="groq">Groq API (Free Tier — Ultra-Fast)</option>
+              <option value="openrouter">OpenRouter API (Free :free Models)</option>
               <option value="openai">OpenAI API</option>
+              <option value="custom">Custom / FreeLLMAPI (OpenAI-Compatible)</option>
             </select>
           </div>
 
@@ -734,23 +745,35 @@ export function SettingsView({
               <input
                 id="set-ai-model"
                 className="input"
-                list="gemini-model-presets"
+                list="recalliq-ai-model-presets"
                 value={settings.aiModel}
                 onChange={(e) => onUpdateSettings({ aiModel: e.target.value })}
-                placeholder="gemini-3.8-flash"
+                placeholder={AI_PROVIDER_META[settings.aiProvider].defaultModel}
               />
-              {settings.aiProvider === 'gemini' ? (
-                <datalist id="gemini-model-presets">
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash (recommended)</option>
-                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (fastest/cheapest)</option>
-                  <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro Preview (deep reasoning)</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (alias → 3.5 Flash-Lite)</option>
-                  <option value="gemini-2.5-pro">Gemini 2.5 Pro (alias → 3.8 Flash)</option>
-                </datalist>
-              ) : null}
+              <datalist id="recalliq-ai-model-presets">
+                {AI_PROVIDER_META[settings.aiProvider].presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} — {p.note}
+                  </option>
+                ))}
+              </datalist>
             </div>
           ) : null}
         </div>
+
+        {settings.aiProvider === 'custom' ? (
+          <div className="field">
+            <label className="field-label" htmlFor="set-ai-base-url">OpenAI-Compatible Base URL</label>
+            <input
+              id="set-ai-base-url"
+              className="input"
+              type="url"
+              value={settings.aiBaseUrl ?? ''}
+              onChange={(e) => onUpdateSettings({ aiBaseUrl: e.target.value })}
+              placeholder="http://localhost:3002/v1"
+            />
+          </div>
+        ) : null}
 
         <div className="grid-2">
           <div className="field">
@@ -773,23 +796,38 @@ export function SettingsView({
 
           {settings.aiProvider !== 'local' ? (
             <div className="field">
-              <label className="field-label" htmlFor="set-ai-key">API Key (local device only)</label>
+              <label className="field-label" htmlFor="set-ai-key">
+                API Key {AI_PROVIDER_META[settings.aiProvider].requiresKey ? '(local device only)' : '(optional for local proxies)'}
+              </label>
               <input
                 id="set-ai-key"
                 className="input"
                 type="password"
                 value={settings.aiApiKey}
                 onChange={(e) => onUpdateSettings({ aiApiKey: e.target.value })}
-                placeholder="Paste your Google AI Studio / OpenAI key..."
+                placeholder={AI_PROVIDER_META[settings.aiProvider].keyPlaceholder}
                 autoComplete="off"
               />
             </div>
           ) : null}
         </div>
 
-        {settings.aiProvider === 'gemini' ? (
+        {settings.aiProvider !== 'local' ? (
           <p className="text-xs text-muted">
-            Note: Antigravity&apos;s internal tier name (&ldquo;Gemini Helium&rdquo;) is not a public Gemini REST API model ID. Use a public Google AI Studio model ID such as <code>gemini-3.8-flash</code>, <code>gemini-3.5-flash-lite</code>, or <code>gemini-3.1-pro-preview</code>.
+            {AI_PROVIDER_META[settings.aiProvider].note}
+            {AI_PROVIDER_META[settings.aiProvider].keyUrl ? (
+              <>
+                {' '}Get a key:{' '}
+                <a
+                  href={AI_PROVIDER_META[settings.aiProvider].keyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-accent"
+                >
+                  {AI_PROVIDER_META[settings.aiProvider].keyUrl}
+                </a>
+              </>
+            ) : null}
           </p>
         ) : null}
       </section>

@@ -3,6 +3,7 @@ import { Sparkles, X } from 'lucide-react';
 import type { AcademicLevel, ActivityType, AppSettings, Difficulty, StudyMaterial } from '../types';
 import { ACTIVITY_META } from '../lib/activityGenerator';
 import { ACADEMIC_LEVEL_META, detectAcademicLevel } from '../lib/levelDetector';
+import { getActiveProviderLabel, isAIConfigured } from '../lib/aiClient';
 import { ActivityIcon } from './Icons';
 
 const ALL_TYPES: ActivityType[] = [
@@ -63,9 +64,7 @@ function CreateActivityForm({
   );
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
   const [customTitle, setCustomTitle] = useState('');
-  const [useAi, setUseAi] = useState(
-    settings.aiProvider !== 'local' && Boolean(settings.aiApiKey.trim())
-  );
+  const [useAi, setUseAi] = useState(isAIConfigured(settings));
 
   const material = materials.find((m) => m.id === materialId) ?? materials[0];
 
@@ -102,7 +101,7 @@ function CreateActivityForm({
     });
   };
 
-  const aiReady = settings.aiProvider !== 'local' && Boolean(settings.aiApiKey.trim());
+  const aiReady = isAIConfigured(settings);
 
   return (
     <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', minBlockSize: 0, flex: 1 }}>
@@ -343,7 +342,7 @@ function CreateActivityForm({
                 />
                 <Sparkles size={16} className="text-accent" aria-hidden="true" />
                 <span className="text-sm fw-600">
-                  Enhance questions with {settings.aiProvider === 'gemini' ? 'Gemini' : 'OpenAI'} (falls back locally if offline)
+                  Enhance questions with {getActiveProviderLabel(settings)} (falls back locally if offline)
                 </span>
               </label>
             ) : null}

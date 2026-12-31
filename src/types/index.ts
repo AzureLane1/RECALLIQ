@@ -298,9 +298,10 @@ export interface AppSettings {
   soundEnabled: boolean;
   showHints: boolean;
   reduceMotionOverride: boolean;
-  aiProvider: 'local' | 'gemini' | 'openai';
+  aiProvider: 'local' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
   aiApiKey: string;
   aiModel: string;
+  aiBaseUrl?: string;
   aiTopicTarget?: number;
 }
 

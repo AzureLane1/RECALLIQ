@@ -39,6 +39,7 @@ import { api, getStoredToken, setStoredToken } from './lib/api';
 import { buildSampleMaterials } from './lib/sampleMaterials';
 import { analyzeStudyMaterial } from './lib/analyzer';
 import { tryAnalyzeTopicsWithAI } from './lib/aiTopicAnalyzer';
+import { getActiveProviderLabel, isAIConfigured } from './lib/aiClient';
 import { generateStructuredNotes, tryGenerateAINotes } from './lib/noteMaker';
 import {
   generateActivitySet,
@@ -337,8 +338,11 @@ export default function App() {
     async (materialId: string, materialOverride?: StudyMaterial) => {
       const target = materialOverride ?? db.materials.find((m) => m.id === materialId);
       if (!target || !target.rawText) return;
-      if (db.settings.aiProvider === 'local' || !db.settings.aiApiKey.trim()) {
-        notify('Add your Google Gemini (or OpenAI) API key in Settings → AI Integration first.', 'info');
+      if (!isAIConfigured(db.settings)) {
+        notify(
+          'Configure an AI provider (Gemini, Groq, OpenRouter, OpenAI, or FreeLLMAPI) in Settings → AI Integration first.',
+          'info'
+        );
         navigate('settings');
         return;
       }
@@ -366,7 +370,7 @@ export default function App() {
           }
         }
         notify(
-          `AI grouped "${updated.title}" into ${updated.topics.length} main topics (${db.settings.aiModel || 'gemini-3.8-flash'})!`,
+          `AI grouped "${updated.title}" into ${updated.topics.length} main topics (${getActiveProviderLabel(db.settings)}: ${db.settings.aiModel || 'auto'})!`,
           'ok'
         );
       } finally {
@@ -386,7 +390,7 @@ export default function App() {
     }
     setActiveMaterialId(material.id);
     navigate('material');
-    if (db.settings.aiProvider !== 'local' && db.settings.aiApiKey.trim()) {
+    if (isAIConfigured(db.settings)) {
       void handleReanalyzeWithAI(material.id, material);
     }
   };
@@ -1052,7 +1056,7 @@ export default function App() {
               onReanalyze={() => handleReanalyzeMaterial(activeMaterial.id)}
               onReanalyzeWithAI={() => handleReanalyzeWithAI(activeMaterial.id)}
               aiReanalyzing={isAiReanalyzing}
-              aiConfigured={db.settings.aiProvider !== 'local' && Boolean(db.settings.aiApiKey.trim())}
+              aiConfigured={isAIConfigured(db.settings)}
               onOpenNotes={() => handleOpenNotes(activeMaterial.id)}
               onQuickCreateActivity={(type, topicIds) =>
                 handleQuickCreateActivity(activeMaterial, type, topicIds)

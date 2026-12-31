@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aiProvider: 'local',
   aiApiKey: '',
   aiModel: 'gemini-3.8-flash',
+  aiBaseUrl: 'http://localhost:3002/v1',
   aiTopicTarget: 0,
 };
 

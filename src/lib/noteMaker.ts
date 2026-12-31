@@ -6,6 +6,7 @@ import type {
   StudyNoteDocument,
   StudyNoteSection,
 } from '../types';
+import { callConfiguredAI, isAIConfigured, parseJsonFromLLM } from './aiClient';
 
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
@@ -250,7 +251,7 @@ export async function tryGenerateAINotes(
   material: StudyMaterial,
   settings: AppSettings
 ): Promise<StudyNoteDocument | null> {
-  if (settings.aiProvider === 'local' || !settings.aiApiKey.trim()) return null;
+  if (!isAIConfigured(settings)) return null;
 
   const base = generateStructuredNotes(material);
   const digest = material.topics
@@ -274,50 +275,18 @@ SOURCE:
 ${digest}`;
 
   try {
-    let rawJson = '';
-    if (settings.aiProvider === 'gemini') {
-      const model = settings.aiModel || 'gemini-2.5-flash';
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.aiApiKey.trim())}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        }
-      );
-      if (!res.ok) return null;
-      const data = await res.json();
-      rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    } else if (settings.aiProvider === 'openai') {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${settings.aiApiKey.trim()}`,
-        },
-        body: JSON.stringify({
-          model: settings.aiModel || 'gpt-4o-mini',
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.25,
-        }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      rawJson = data?.choices?.[0]?.message?.content ?? '';
-    }
-
-    const cleaned = rawJson.replace(/^```json\s*/i, '').replace(/```$/, '').trim();
-    const parsed = JSON.parse(cleaned) as Array<{
-      topicId: string;
-      coreIdea?: string;
-      keyPoints?: string[];
-      steps?: string[];
-      cautions?: string[];
-      selfCheck?: { question: string; answer: string }[];
-    }>;
+    const aiRes = await callConfiguredAI(prompt, settings, { temperature: 0.25 });
+    if (!aiRes.text) return null;
+    const parsed = parseJsonFromLLM<
+      Array<{
+        topicId: string;
+        coreIdea?: string;
+        keyPoints?: string[];
+        steps?: string[];
+        cautions?: string[];
+        selfCheck?: { question: string; answer: string }[];
+      }>
+    >(aiRes.text);
 
     if (!Array.isArray(parsed) || parsed.length === 0) return null;
     const byId = new Map(parsed.map((p) => [p.topicId, p]));
