@@ -338,22 +338,33 @@ async function parsePdf(
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    let lastY: number | null = null;
-    let line = '';
-    const lines: string[] = [];
-
+    // Group text runs into visual rows sorted top-to-bottom (y desc) and left-to-right (x asc)
+    // so styled/multi-column PDFs don't scramble words inside a line
+    const rows: { y: number; runs: { x: number; str: string }[] }[] = [];
     for (const item of content.items) {
-      if (!('str' in item)) continue;
-      const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
-      if (lastY !== null && y !== null && Math.abs(y - lastY) > 6) {
-        if (line.trim()) lines.push(line.trim());
-        line = item.str;
-      } else {
-        line += (line && !line.endsWith(' ') && item.str ? ' ' : '') + item.str;
+      if (!('str' in item) || !item.str) continue;
+      const x = Array.isArray(item.transform) ? Number(item.transform[4]) || 0 : 0;
+      const y = Array.isArray(item.transform) ? Number(item.transform[5]) || 0 : 0;
+      let row = rows.find((r) => Math.abs(r.y - y) <= 4);
+      if (!row) {
+        row = { y, runs: [] };
+        rows.push(row);
       }
-      lastY = y;
+      row.runs.push({ x, str: item.str });
     }
-    if (line.trim()) lines.push(line.trim());
+    rows.sort((a, b) => b.y - a.y);
+
+    const lines: string[] = [];
+    for (const row of rows) {
+      row.runs.sort((a, b) => a.x - b.x);
+      const line = row.runs
+        .map((r) => r.str)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (line) lines.push(line);
+    }
+
     const joined = lines.join('\n').trim();
     if (joined) pageTexts.push(joined);
 
@@ -362,12 +373,20 @@ async function parsePdf(
     pageLineMap.set(i, { lines, chapterHint: headerHint });
   }
 
+  const combinedText = pageTexts.join('\n\n').trim();
+  const totalWords = combinedText.split(/\s+/).filter(Boolean).length;
+  if (pdf.numPages >= 1 && totalWords < 20) {
+    throw new Error(
+      'This PDF appears to be scanned or image-only (no selectable text found). Please upload a text-based PDF, DOCX, PPTX, or paste the notes directly.'
+    );
+  }
+
   const figures = extractFigures
     ? await cropFiguresFromPdf(pdf, pageLineMap, onProgress)
     : [];
 
   return {
-    text: pageTexts.join('\n\n'),
+    text: combinedText,
     pages: pdf.numPages,
     figures,
   };

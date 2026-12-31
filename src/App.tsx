@@ -379,7 +379,7 @@ export default function App() {
   };
 
   const handleReanalyzeMaterial = useCallback(
-    (materialId: string) => {
+    async (materialId: string) => {
       const target = db.materials.find((m) => m.id === materialId);
       if (!target || !target.rawText) return;
       const reanalyzed = analyzeStudyMaterial({
@@ -404,7 +404,15 @@ export default function App() {
         materials: prev.materials.map((m) => (m.id === materialId ? updated : m)),
       }));
       if (currentUser && backendOnline) {
-        api.saveMaterial(updated).catch(() => {});
+        try {
+          await api.saveMaterial(updated);
+        } catch (err) {
+          notify(
+            `Topics updated locally, but saving to server failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+            'err'
+          );
+          return;
+        }
       }
       notify(
         `Re-analyzed "${updated.title}" into ${updated.topics.length} clean ${updated.topics.some((t) => /^chapter\s+\d+/i.test(t.title)) ? 'chapters' : 'topics'}!`,

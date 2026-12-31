@@ -242,6 +242,8 @@ export function upsertMaterial(userId, mat) {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
+      word_count = excluded.word_count,
+      estimated_read_minutes = excluded.estimated_read_minutes,
       topics_json = excluded.topics_json,
       figures_json = excluded.figures_json,
       notes_json = excluded.notes_json,
