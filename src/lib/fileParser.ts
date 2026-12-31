@@ -653,13 +653,25 @@ async function parseDocx(buffer: ArrayBuffer): Promise<{ text: string; figures: 
             // Skip bare table sub-header coordinate grids (e.g., "II | V1", "V1 | V6", "W | M")
             if (isShortCodePair(cells)) continue;
 
-            if (nonEmpty.length === 1) {
-              const single = nonEmpty[0];
-              if (single.length >= 4 && single.length <= 64 && !/[.!?]$/.test(single) && !/^(look at|note|✅|⛔️)/i.test(single)) {
-                blocks.push(`# ${single}`);
-              } else {
-                blocks.push(single);
+            // If this is a real table starting with a descriptive column header in row 0,
+            // emit a single clean section heading once (skip if a # heading was just emitted above)
+            if (r === startIdx && headers.length >= 2 && headers[0]) {
+              const firstHeader = headers[0].trim();
+              const prevBlock = blocks[blocks.length - 1] || '';
+              if (
+                firstHeader.length >= 4 &&
+                firstHeader.length <= 68 &&
+                !/^(disease|term|name|item|no\.?|#|s\.?no\.?|id|code|column\s*\d+|feature|category|parameter|metric)$/i.test(firstHeader) &&
+                !/^#\s+/.test(prevBlock)
+              ) {
+                blocks.push(`# ${firstHeader}`);
               }
+            }
+
+            if (nonEmpty.length === 1) {
+              // Single-cell rows INSIDE a multi-column table are sub-labels / continuations,
+              // NEVER document headings (prevents stray "# High Grade AVB" / "# Prolonged" splits!)
+              blocks.push(nonEmpty[0]);
             } else if (headers.length === cells.length && headers[0]) {
               const term = cells[0];
               const details = cells
