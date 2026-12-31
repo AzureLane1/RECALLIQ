@@ -318,12 +318,38 @@ export type NavRoute =
   | 'library'
   | 'material'
   | 'notes'
+  | 'exambank'
   | 'activities'
   | 'play'
   | 'report'
   | 'analytics'
   | 'admin'
   | 'settings';
+
+export interface ExamBankItem {
+  id: string;
+  level: 'elementary' | 'high_school' | 'college' | 'medical_school';
+  region: 'Philippines' | 'Asian Board Benchmark' | 'Global Benchmark';
+  subject: string;
+  language: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  source: string;
+  sourceDataset: string;
+  license: string;
+}
+
+export interface ExamBankMeta {
+  version: number;
+  generatedAt: string;
+  totalQuestions: number;
+  byLevel: Record<string, number>;
+  byRegion: Record<string, number>;
+  subjects: { name: string; count: number }[];
+  attribution: { dataset: string; license: string; note: string }[];
+}
 
 export type UserRole = 'admin' | 'student';
 

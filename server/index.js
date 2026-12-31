@@ -690,6 +690,79 @@ app.get('/api/admin/attempts', requireAdmin, (_req, res) => {
   });
 });
 
+// ---------- Real Exam Question Bank (1,424 open-licensed items) ----------
+
+let examBankCache = null;
+function loadExamBank() {
+  if (examBankCache) return examBankCache;
+  const bankPath = path.join(path.dirname(CONFIG.dbPath), 'exam_bank.json');
+  const fallbackPath = path.join(CONFIG.distDir, 'data', 'exam_bank.json');
+  const chosen = fs.existsSync(bankPath) ? bankPath : fs.existsSync(fallbackPath) ? fallbackPath : null;
+  if (!chosen) return null;
+  try {
+    examBankCache = JSON.parse(fs.readFileSync(chosen, 'utf8'));
+    return examBankCache;
+  } catch {
+    return null;
+  }
+}
+
+function filterExamBank(bank, query) {
+  const level = String(query.level || 'all').toLowerCase();
+  const region = String(query.region || 'all').toLowerCase();
+  const subject = String(query.subject || 'all').toLowerCase();
+  const search = String(query.search || '').trim().toLowerCase();
+
+  return bank.questions.filter((q) => {
+    if (level !== 'all' && q.level.toLowerCase() !== level) return false;
+    if (region !== 'all' && q.region.toLowerCase() !== region) return false;
+    if (subject !== 'all' && q.subject.toLowerCase() !== subject) return false;
+    if (search) {
+      const hay = `${q.prompt} ${q.subject} ${q.source} ${q.options.join(' ')}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+}
+
+app.get('/api/exam-bank/meta', (_req, res) => {
+  const bank = loadExamBank();
+  if (!bank) return res.status(404).json({ error: 'Exam bank dataset not found.' });
+  const { questions: _omit, ...meta } = bank;
+  res.json(meta);
+});
+
+app.get('/api/exam-bank/browse', (req, res) => {
+  const bank = loadExamBank();
+  if (!bank) return res.status(404).json({ error: 'Exam bank dataset not found.' });
+  const matched = filterExamBank(bank, req.query);
+  const offset = Math.max(0, Number(req.query.offset || 0));
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
+  res.json({
+    total: matched.length,
+    offset,
+    limit,
+    items: matched.slice(offset, offset + limit),
+  });
+});
+
+app.get('/api/exam-bank/draw', (req, res) => {
+  const bank = loadExamBank();
+  if (!bank) return res.status(404).json({ error: 'Exam bank dataset not found.' });
+  const matched = filterExamBank(bank, req.query);
+  const count = Math.min(50, Math.max(1, Number(req.query.count || 10)));
+  // Fisher-Yates shuffle so every draw is truly random across subjects
+  const copy = [...matched];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  res.json({
+    available: matched.length,
+    items: copy.slice(0, count),
+  });
+});
+
 // Unknown API route handler
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
